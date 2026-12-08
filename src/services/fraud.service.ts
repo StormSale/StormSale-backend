@@ -13,7 +13,100 @@ export interface EvaluateFraudInput {
 
 export type RiskScoreLevel = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
 
+export interface SubIdConversionObservation {
+  campaignId: string;
+  affiliateAddress: string;
+  ipHash: string;
+  subId: string;
+  timestampMs?: number;
+}
+
+export interface SubIdBurstDetectionResult {
+  flagged: boolean;
+  flagCode: 'REPETITIVE_SUB_ID_BURST' | null;
+  riskFactorCode: 'REPETITIVE_SUB_ID' | null;
+  dominantSubId: string | null;
+  dominantShare: number;
+  distinctIpCount: number;
+  totalConversions: number;
+  auditRecordId: string | null;
+}
+
+interface SubIdWindowEntry {
+  subId: string;
+  ipHash: string;
+  timestampMs: number;
+}
+
 export class FraudService {
+  private readonly subIdWindow = new Map<string, SubIdWindowEntry[]>();
+  private readonly subIdWindowMs = 60 * 60 * 1000;
+
+  async evaluateRepetitiveSubId(
+    observation: SubIdConversionObservation
+  ): Promise<SubIdBurstDetectionResult> {
+    const affiliate = observation.affiliateAddress.toLowerCase();
+    const now = observation.timestampMs ?? Date.now();
+    const cutoff = now - this.subIdWindowMs;
+
+    const existing = (this.subIdWindow.get(affiliate) ?? []).filter(
+      (entry) => entry.timestampMs >= cutoff
+    );
+    existing.push({
+      subId: observation.subId,
+      ipHash: observation.ipHash,
+      timestampMs: now,
+    });
+    this.subIdWindow.set(affiliate, existing);
+
+    const totalConversions = existing.length;
+    const distinctIps = new Set(existing.map((e) => e.ipHash));
+    const subIdCounts = new Map<string, number>();
+
+    for (const entry of existing) {
+      subIdCounts.set(entry.subId, (subIdCounts.get(entry.subId) ?? 0) + 1);
+    }
+
+    let dominantSubId: string | null = null;
+    let maxCount = 0;
+    for (const [subId, count] of subIdCounts.entries()) {
+      if (count > maxCount) {
+        maxCount = count;
+        dominantSubId = subId;
+      }
+    }
+
+    const dominantShare = totalConversions > 0 ? maxCount / totalConversions : 0;
+    const isBurst = distinctIps.size > 20 && dominantShare > 0.9;
+
+    let auditRecordId: string | null = null;
+    if (isBurst && dominantSubId) {
+      const record = await prisma.fraudRecord.create({
+        data: {
+          campaignId: observation.campaignId,
+          affiliateAddress: affiliate,
+          riskLevel: 'HIGH',
+          velocityZScore: Number((dominantShare * 4).toFixed(2)),
+          isAnomaly: true,
+          isPaused: false,
+          reason: `REPETITIVE_SUB_ID_BURST [REPETITIVE_SUB_ID]: subId="${dominantSubId}" accounted for ${(dominantShare * 100).toFixed(1)}% of ${totalConversions} conversions across ${distinctIps.size} distinct IPs within 1h`,
+        },
+      });
+      auditRecordId = record.id;
+    }
+
+    return {
+      flagged: isBurst,
+      flagCode: isBurst ? 'REPETITIVE_SUB_ID_BURST' : null,
+      riskFactorCode: isBurst ? 'REPETITIVE_SUB_ID' : null,
+      dominantSubId,
+      dominantShare: Number(dominantShare.toFixed(4)),
+      distinctIpCount: distinctIps.size,
+      totalConversions,
+      auditRecordId,
+    };
+  }
+
   async evaluateRisk(input: EvaluateFraudInput) {
     const affiliate = input.affiliateAddress.toLowerCase();
     const clickTime = new Date(input.clickTimestamp).getTime();
