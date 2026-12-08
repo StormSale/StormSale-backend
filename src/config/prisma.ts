@@ -76,7 +76,11 @@ function createInMemoryPrisma() {
         return campaign;
       },
       async findUnique({ where, include }: any) {
-        const campaign = campaigns.find((x) => x.id === where.id);
+        const campaign = campaigns.find(
+          (x) =>
+            (where.id && x.id === where.id) ||
+            (where.onChainId && x.onChainId === where.onChainId)
+        );
         if (!campaign) return null;
         const res = { ...campaign };
         if (include?.advertiser) {
@@ -109,6 +113,16 @@ function createInMemoryPrisma() {
           res.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
         }
         return res;
+      },
+      async update({ where, data }: any) {
+        const campaign = campaigns.find(
+          (x) =>
+            (where.id && x.id === where.id) ||
+            (where.onChainId && x.onChainId === where.onChainId)
+        );
+        if (!campaign) throw new Error("Campaign not found");
+        Object.assign(campaign, data, { updatedAt: new Date() });
+        return campaign;
       },
     },
     click: {
