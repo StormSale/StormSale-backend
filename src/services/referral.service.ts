@@ -1,4 +1,9 @@
 import { prisma } from '../config/prisma';
+import {
+  parseSorobanConversionEvent,
+  type ParsedConversionEvent,
+  type RawSorobanEvent,
+} from '../parsers/sorobanEvent.parser';
 
 export interface RegisterReferralInput {
   recruiterAddress: string;
@@ -152,5 +157,69 @@ export class ReferralService {
       }
     });
   }
-}
 
+  async ingestSorobanConversionEvent(
+    event: RawSorobanEvent,
+    onWebhookNotify?: (organizationId: string, eventType: string, payload: Record<string, unknown>) => Promise<void> | void,
+  ): Promise<{
+    parsed: ParsedConversionEvent;
+    updatedRelation: unknown | null;
+    updatedCampaign: unknown | null;
+    webhookDispatched: boolean;
+  } | null> {
+    const parsed = parseSorobanConversionEvent(event);
+    if (!parsed) {
+      return null;
+    }
+
+    let updatedRelation: unknown | null = null;
+    let updatedCampaign: unknown | null = null;
+    let webhookDispatched = false;
+
+    const campaign = await prisma.campaign.findUnique({
+      where: { onChainId: parsed.onChainId },
+    });
+
+    if (parsed.type === 'conversion_logged') {
+      updatedRelation = await this.recordSale(
+        parsed.affiliateAddress,
+        parsed.saleAmountXlm,
+        parsed.overrideCommissionXlm,
+      );
+
+      if (campaign) {
+        const totalCommissionXlm = parsed.directCommissionXlm + parsed.overrideCommissionXlm;
+        updatedCampaign = await prisma.campaign.update({
+          where: { onChainId: parsed.onChainId },
+          data: {
+            budget: Math.max(0, Number((campaign.budget - totalCommissionXlm).toFixed(7))),
+          },
+        });
+      }
+    } else if (parsed.type === 'commission_paid') {
+      if (parsed.isOverride) {
+        updatedRelation = await this.recordSale(
+          parsed.affiliateAddress,
+          0,
+          parsed.amountXlm,
+        );
+      }
+    }
+
+    if (campaign?.organizationId && onWebhookNotify) {
+      await onWebhookNotify(campaign.organizationId, parsed.type, {
+        onChainId: parsed.onChainId,
+        affiliateAddress: parsed.affiliateAddress,
+        txHash: parsed.txHash,
+      });
+      webhookDispatched = true;
+    }
+
+    return {
+      parsed,
+      updatedRelation,
+      updatedCampaign,
+      webhookDispatched,
+    };
+  }
+}
