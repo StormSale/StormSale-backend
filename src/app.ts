@@ -1,5 +1,6 @@
 import express from 'express';
 import cors from 'cors';
+import { requestIdMiddleware } from './middlewares/requestId.middleware';
 import userRoutes from './routes/user.routes';
 import campaignRoutes from './routes/campaign.routes';
 import organizationRoutes from './routes/organization.routes';
@@ -10,6 +11,7 @@ import webhookRoutes from './routes/webhook.routes';
 
 const app = express();
 
+app.use(requestIdMiddleware);
 app.use(cors());
 app.use(express.json());
 

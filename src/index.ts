@@ -1,8 +1,8 @@
 import { app } from './app';
+import { logger } from './utils/logger';
 
 const PORT = process.env.PORT || 3001;
 
 app.listen(PORT, () => {
-  console.log(`🚀 StormSale Backend running on http://localhost:${PORT}`);
+  logger.info('StormSale Backend listening', { port: Number(PORT) });
 });
-
