@@ -1,3 +1,4 @@
+import { lookupDatacenterAsn } from '../utils/asnLookup';
 import { prisma } from '../config/prisma';
 
 export interface EvaluateFraudInput {
@@ -6,6 +7,7 @@ export interface EvaluateFraudInput {
   clickTimestamp: string;
   conversionTimestamp: string;
   ipHash: string;
+  ipAddress?: string;
   velocityPerMinute?: number;
   campaignMeanVelocity?: number;
   campaignStdDev?: number;
@@ -26,7 +28,10 @@ export class FraudService {
     const mean = input.campaignMeanVelocity ?? 2.0;
     const stdDev = input.campaignStdDev && input.campaignStdDev > 0 ? input.campaignStdDev : 1.0;
 
-    const zScore = Number(((velocity - mean) / stdDev).toFixed(2));
+    const asnCheck = input.ipAddress ? lookupDatacenterAsn(input.ipAddress) : null;
+    const isDatacenterProxy = Boolean(asnCheck?.isDatacenterProxy);
+    const rawZScore = (velocity - mean) / stdDev;
+    const zScore = Number((rawZScore + (isDatacenterProxy ? 1.5 : 0)).toFixed(2));
     const isVelocityAnomaly = zScore >= 3.0;
 
     let riskLevel: RiskScoreLevel = 'LOW';
@@ -46,7 +51,13 @@ export class FraudService {
       reasons.push(`Elevated velocity: Z-score is ${zScore} (> 2.0 standard deviations)`);
     }
 
-    const isAnomaly = isVelocityAnomaly || isInstantAnomaly;
+    if (isDatacenterProxy && asnCheck) {
+      reasons.push(
+        `Datacenter proxy IP detected (${asnCheck.provider} ${asnCheck.asn}, +1.5σ risk escalation)`
+      );
+    }
+
+    const isAnomaly = isVelocityAnomaly || isInstantAnomaly || isDatacenterProxy;
 
     // Check if affiliate was previously paused
     const existing = await prisma.fraudRecord.findFirst({
@@ -56,7 +67,7 @@ export class FraudService {
 
     const isPaused = existing?.isPaused || riskLevel === 'CRITICAL';
 
-    return prisma.fraudRecord.create({
+    const created = await prisma.fraudRecord.create({
       data: {
         campaignId: input.campaignId,
         affiliateAddress: affiliate,
@@ -67,6 +78,13 @@ export class FraudService {
         reason: reasons.length > 0 ? reasons.join('; ') : 'Normal telemetry bounds',
       }
     });
+
+    return {
+      ...created,
+      isDatacenterProxy,
+      datacenterProvider: asnCheck?.provider ?? null,
+      datacenterAsn: asnCheck?.asn ?? null,
+    };
   }
 
   async getAffiliateRiskProfile(affiliateAddress: string) {
