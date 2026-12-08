@@ -157,3 +157,10 @@ model WebhookEndpoint {
 
   @@index([organizationId])
 }
+
+model LedgerCheckpoint {
+  id                 String   @id @default(uuid())
+  streamKey          String   @unique
+  lastLedgerSequence Int
+  updatedAt          DateTime @updatedAt
+}
