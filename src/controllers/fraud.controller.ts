@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { FraudService } from '../services/fraud.service';
+import { AuthorizationError, FraudService } from '../services/fraud.service';
 import { z } from 'zod';
 
 const fraudService = new FraudService();
@@ -18,6 +18,14 @@ const evalFraudSchema = z.object({
 const pauseAffiliateSchema = z.object({
   isPaused: z.boolean(),
   reason: z.string().optional()
+});
+
+
+const overrideAffiliateSchema = z.object({
+  isPaused: z.boolean(),
+  notes: z.string().min(3, 'Audit notes must be at least 3 characters').max(1000),
+  orgId: z.string().min(1),
+  reviewerWallet: z.string().regex(/^G[A-Z2-7]{55}$/, 'Invalid reviewer Stellar wallet').optional(),
 });
 
 export class FraudController {
@@ -63,5 +71,41 @@ export class FraudController {
       res.status(500).json({ error: error.message });
     }
   }
-}
 
+  async overrideAffiliateStatus(req: Request, res: Response) {
+    try {
+      const { affiliateAddress } = req.params;
+      const parsed = overrideAffiliateSchema.parse(req.body);
+      const headerWallet =
+        typeof req.headers['x-wallet-address'] === 'string'
+          ? req.headers['x-wallet-address'].trim()
+          : undefined;
+      const reviewerWallet = parsed.reviewerWallet ?? headerWallet;
+
+      if (!reviewerWallet) {
+        res.status(401).json({ error: 'Reviewer wallet address is required (body.reviewerWallet or x-wallet-address header)' });
+        return;
+      }
+
+      const result = await fraudService.overrideAffiliatePauseStatus({
+        affiliateAddress: affiliateAddress as string,
+        isPaused: parsed.isPaused,
+        notes: parsed.notes,
+        orgId: parsed.orgId,
+        reviewerWallet,
+      });
+      res.status(200).json(result);
+    } catch (error: unknown) {
+      if (error instanceof z.ZodError) {
+        res.status(400).json({ error: error.issues });
+        return;
+      }
+      if (error instanceof AuthorizationError) {
+        res.status(error.statusCode).json({ error: error.message });
+        return;
+      }
+      const message = error instanceof Error ? error.message : 'Internal server error';
+      res.status(500).json({ error: message });
+    }
+  }
+}

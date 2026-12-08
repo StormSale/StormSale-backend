@@ -13,6 +13,33 @@ export interface EvaluateFraudInput {
 
 export type RiskScoreLevel = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
 
+export interface AffiliateOverrideInput {
+  affiliateAddress: string;
+  isPaused: boolean;
+  notes: string;
+  orgId: string;
+  reviewerWallet: string;
+}
+
+export interface AffiliateOverrideResult {
+  affiliateAddress: string;
+  orgId: string;
+  isPaused: boolean;
+  notes: string;
+  reviewerWallet: string;
+  updatedRecords: number;
+  updatedAt: Date;
+}
+
+export class AuthorizationError extends Error {
+  readonly statusCode: number;
+  constructor(message: string, statusCode = 403) {
+    super(message);
+    this.name = 'AuthorizationError';
+    this.statusCode = statusCode;
+  }
+}
+
 export class FraudService {
   async evaluateRisk(input: EvaluateFraudInput) {
     const affiliate = input.affiliateAddress.toLowerCase();
@@ -102,5 +129,54 @@ export class FraudService {
       updatedAt: new Date()
     };
   }
-}
 
+  async overrideAffiliatePauseStatus(
+    input: AffiliateOverrideInput
+  ): Promise<AffiliateOverrideResult> {
+    const affiliate = input.affiliateAddress.toLowerCase();
+    const reviewer = input.reviewerWallet.toLowerCase();
+
+    const org = await prisma.organization.findUnique({
+      where: { id: input.orgId },
+      include: { members: true },
+    });
+
+    if (!org) {
+      throw new AuthorizationError(`Organization ${input.orgId} not found`, 404);
+    }
+
+    const isOwner = org.ownerAddress.toLowerCase() === reviewer;
+    const members = (org as { members?: Array<{ walletAddress: string; role: string }> }).members ?? [];
+    const isAdminMember = members.some(
+      (m) =>
+        m.walletAddress.toLowerCase() === reviewer &&
+        (m.role === 'ADMIN' || m.role === 'MARKETING_MANAGER')
+    );
+
+    if (!isOwner && !isAdminMember) {
+      throw new AuthorizationError(
+        'Forbidden: caller must be organization owner or ADMIN/MARKETING_MANAGER to override fraud pause status',
+        403
+      );
+    }
+
+    const auditReason = `[DISPUTE OVERRIDE by ${reviewer} | org=${input.orgId}] ${input.notes}`;
+    const updated = await prisma.fraudRecord.updateMany({
+      where: { affiliateAddress: affiliate },
+      data: {
+        isPaused: input.isPaused,
+        reason: auditReason,
+      },
+    });
+
+    return {
+      affiliateAddress: affiliate,
+      orgId: input.orgId,
+      isPaused: input.isPaused,
+      notes: input.notes,
+      reviewerWallet: reviewer,
+      updatedRecords: updated.count,
+      updatedAt: new Date(),
+    };
+  }
+}
