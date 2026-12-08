@@ -157,3 +157,15 @@ model WebhookEndpoint {
 
   @@index([organizationId])
 }
+
+model ProcessedContractEvent {
+  id         String   @id @default(uuid())
+  txHash     String
+  eventIndex Int      @default(0)
+  onChainId  String
+  eventType  String
+  createdAt  DateTime @default(now())
+
+  @@unique([txHash, eventIndex])
+  @@index([txHash])
+}

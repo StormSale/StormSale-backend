@@ -14,6 +14,7 @@ function createInMemoryPrisma() {
   const fraudRecords: any[] = [];
   const shortLinks: any[] = [];
   const webhookEndpoints: any[] = [];
+  const processedContractEvents: any[] = [];
 
   return {
     user: {
@@ -407,6 +408,51 @@ function createInMemoryPrisma() {
         }
         Object.assign(wh, data, { updatedAt: new Date() });
         return wh;
+      },
+    },
+    processedContractEvent: {
+      async findUnique({ where }: any) {
+        if (where.txHash_eventIndex) {
+          const { txHash, eventIndex } = where.txHash_eventIndex;
+          return (
+            processedContractEvents.find(
+              (e) => e.txHash === txHash && e.eventIndex === eventIndex
+            ) || null
+          );
+        }
+        if (where.id) {
+          return processedContractEvents.find((e) => e.id === where.id) || null;
+        }
+        return null;
+      },
+      async findMany({ where }: any = {}) {
+        let res = [...processedContractEvents];
+        if (where?.txHash) {
+          res = res.filter((e) => e.txHash === where.txHash);
+        }
+        return res;
+      },
+      async create({ data }: any) {
+        const duplicate = processedContractEvents.find(
+          (e) => e.txHash === data.txHash && e.eventIndex === (data.eventIndex ?? 0)
+        );
+        if (duplicate) {
+          const err: any = new Error(
+            `Unique constraint failed on the fields: (txHash, eventIndex)`
+          );
+          err.code = "P2002";
+          throw err;
+        }
+        const record = {
+          id: "evt-" + Math.random().toString(36).substring(2, 9),
+          txHash: data.txHash,
+          eventIndex: Number(data.eventIndex ?? 0),
+          onChainId: data.onChainId,
+          eventType: data.eventType,
+          createdAt: new Date(),
+        };
+        processedContractEvents.push(record);
+        return record;
       },
     },
     $disconnect: async () => {},
