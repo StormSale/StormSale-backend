@@ -43,6 +43,11 @@ export class ShortLinkService {
       return null;
     }
 
+    const campaignStatus = (link.campaign as { status?: string } | null)?.status;
+    if (campaignStatus === 'REFUNDED' || campaignStatus === 'COMPLETED') {
+      return null;
+    }
+
     // Increment clicks count in database
     await prisma.shortLink.update({
       where: { slug: link.slug },

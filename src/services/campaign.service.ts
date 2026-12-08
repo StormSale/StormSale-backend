@@ -1,4 +1,8 @@
 import { prisma } from '../config/prisma';
+import {
+  parseSorobanLifecycleEvent,
+  type RawSorobanEvent,
+} from '../parsers/sorobanEvent.parser';
 
 export interface CreateCampaignInput {
   title: string;
@@ -63,6 +67,37 @@ export class CampaignService {
       where,
       orderBy: { createdAt: 'desc' },
       include: { advertiser: true, organization: true }
+    });
+  }
+
+  async applySorobanLifecycleEvent(event: RawSorobanEvent) {
+    const parsed = parseSorobanLifecycleEvent(event);
+    if (!parsed) {
+      return null;
+    }
+
+    const existing = await prisma.campaign.findUnique({
+      where: { onChainId: parsed.onChainId },
+    });
+    if (!existing) {
+      return null;
+    }
+
+    if (parsed.type === 'escrow_refunded') {
+      return prisma.campaign.update({
+        where: { onChainId: parsed.onChainId },
+        data: {
+          status: parsed.status,
+          budget: 0,
+        },
+      });
+    }
+
+    return prisma.campaign.update({
+      where: { onChainId: parsed.onChainId },
+      data: {
+        onChainTtlExpiresAt: parsed.expiresAt,
+      },
     });
   }
 }

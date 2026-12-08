@@ -70,6 +70,8 @@ model Campaign {
   onChainId      String          @unique // The ID in the Smart Contract
   audience       AudienceType    @default(B2C)
   budget         Float           @default(0.0)
+  status         String          @default("ACTIVE") // ACTIVE | COMPLETED | REFUNDED
+  onChainTtlExpiresAt DateTime?
   currency       String          @default("XLM")
   commissionRate Float           @default(10.0)
   clearingPeriod Int             @default(86400) // Clearing escrow duration in seconds
