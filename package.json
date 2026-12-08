@@ -8,11 +8,17 @@
     "start": "node dist/index.js",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
-    "test": "ts-node src/test.ts && ts-node src/tests/api.integration.test.ts",
+    "test": "ts-node src/test.ts && ts-node src/tests/rateLimiter.middleware.test.ts && ts-node src/tests/api.integration.test.ts",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate deploy"
   },
-  "keywords": ["stellar", "soroban", "affiliate", "privacy", "web3"],
+  "keywords": [
+    "stellar",
+    "soroban",
+    "affiliate",
+    "privacy",
+    "web3"
+  ],
   "author": "Jibril Raji Qasim (AJDEV)",
   "license": "MIT",
   "description": "High-performance backend service for the StormSale decentralized affiliate protocol on Stellar",
