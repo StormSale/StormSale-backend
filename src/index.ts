@@ -1,3 +1,7 @@
+import { initTracing } from './tracing';
+
+initTracing();
+
 import { app } from './app';
 
 const PORT = process.env.PORT || 3001;
