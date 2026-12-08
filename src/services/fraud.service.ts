@@ -9,6 +9,7 @@ export interface EvaluateFraudInput {
   velocityPerMinute?: number;
   campaignMeanVelocity?: number;
   campaignStdDev?: number;
+  ipConcentrationRatio?: number;
 }
 
 export type RiskScoreLevel = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
@@ -28,25 +29,37 @@ export class FraudService {
 
     const zScore = Number(((velocity - mean) / stdDev).toFixed(2));
     const isVelocityAnomaly = zScore >= 3.0;
+    const isExtremeVelocityBurst = zScore >= 4.0;
+    const concentration = input.ipConcentrationRatio ?? 0;
+    const isProxyConcentrationAnomaly = concentration >= 0.8;
 
     let riskLevel: RiskScoreLevel = 'LOW';
     const reasons: string[] = [];
 
-    if (isVelocityAnomaly && isInstantAnomaly) {
+    if ((isVelocityAnomaly && isInstantAnomaly) || isExtremeVelocityBurst) {
       riskLevel = 'CRITICAL';
-      reasons.push('High burst velocity (Z >= 3.0) combined with sub-2s click-to-conversion delta');
+      reasons.push(
+        isExtremeVelocityBurst
+          ? `Extreme velocity burst anomaly: Z-score is ${zScore} (>= 4.0 standard deviations)`
+          : 'High burst velocity (Z >= 3.0) combined with sub-2s click-to-conversion delta',
+      );
     } else if (isVelocityAnomaly) {
       riskLevel = 'HIGH';
       reasons.push(`Velocity burst anomaly: Z-score is ${zScore} (> 3.0 standard deviations)`);
     } else if (isInstantAnomaly) {
       riskLevel = 'HIGH';
       reasons.push(`Instant click-to-conversion anomaly: ${timeDeltaSeconds}s elapsed (< 2.0s threshold)`);
+    } else if (isProxyConcentrationAnomaly) {
+      riskLevel = 'HIGH';
+      reasons.push(
+        `Proxy IP concentration anomaly: ${Math.round(concentration * 100)}% of clicks share one IP`,
+      );
     } else if (zScore >= 2.0) {
       riskLevel = 'MEDIUM';
       reasons.push(`Elevated velocity: Z-score is ${zScore} (> 2.0 standard deviations)`);
     }
 
-    const isAnomaly = isVelocityAnomaly || isInstantAnomaly;
+    const isAnomaly = isVelocityAnomaly || isInstantAnomaly || isProxyConcentrationAnomaly;
 
     // Check if affiliate was previously paused
     const existing = await prisma.fraudRecord.findFirst({
