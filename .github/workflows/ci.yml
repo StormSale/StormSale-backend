@@ -34,3 +34,52 @@ jobs:
 
     - name: Build Production Assets
       run: npm run build
+
+  prisma-migration-check:
+    name: Prisma Migration & Schema Drift Check
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: stormsale
+          POSTGRES_PASSWORD: stormsale_ci_password
+          POSTGRES_DB: stormsale_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U stormsale -d stormsale_ci"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      DATABASE_URL: postgresql://stormsale:stormsale_ci_password@localhost:5432/stormsale_ci?schema=public
+
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@v4
+
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: 22
+        cache: 'npm'
+        cache-dependency-path: package-lock.json
+
+    - name: Install Dependencies
+      run: npm ci
+
+    - name: Validate Prisma Schema
+      run: npx prisma validate
+
+    - name: Deploy Migrations to Clean PostgreSQL
+      run: npx prisma migrate deploy
+
+    - name: Check Prisma Schema Drift
+      run: |
+        npx prisma migrate diff \
+          --from-url "$DATABASE_URL" \
+          --to-schema-datamodel prisma/schema.prisma \
+          --exit-code
