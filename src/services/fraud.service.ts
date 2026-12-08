@@ -13,6 +13,40 @@ export interface EvaluateFraudInput {
 
 export type RiskScoreLevel = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
 
+export interface MlAnomalyScoreItem {
+  affiliateAddress: string;
+  campaignId: string;
+  mlAnomalyScore: number;
+  modelVersion: string;
+}
+
+export interface MlBatchIngestResult {
+  processed: number;
+  elevatedCount: number;
+  modelVersions: string[];
+  results: Array<{
+    id: string;
+    affiliateAddress: string;
+    campaignId: string;
+    mlAnomalyScore: number;
+    modelVersion: string;
+    riskLevel: RiskScoreLevel;
+    isAnomaly: boolean;
+    isPaused: boolean;
+  }>;
+}
+
+const RISK_ORDER: Record<RiskScoreLevel, number> = {
+  LOW: 0,
+  MEDIUM: 1,
+  HIGH: 2,
+  CRITICAL: 3,
+};
+
+function elevateRiskLevel(current: RiskScoreLevel, target: RiskScoreLevel): RiskScoreLevel {
+  return RISK_ORDER[target] > RISK_ORDER[current] ? target : current;
+}
+
 export class FraudService {
   async evaluateRisk(input: EvaluateFraudInput) {
     const affiliate = input.affiliateAddress.toLowerCase();
@@ -102,5 +136,74 @@ export class FraudService {
       updatedAt: new Date()
     };
   }
-}
 
+  async ingestMlAnomalyScores(items: MlAnomalyScoreItem[]): Promise<MlBatchIngestResult> {
+    if (items.length > 500) {
+      throw new Error('Batch size exceeds maximum of 500 items');
+    }
+
+    const results: MlBatchIngestResult['results'] = [];
+    const modelVersions = new Set<string>();
+    let elevatedCount = 0;
+
+    for (const item of items) {
+      const affiliate = item.affiliateAddress.toLowerCase();
+      modelVersions.add(item.modelVersion);
+
+      const existing = await prisma.fraudRecord.findFirst({
+        where: { affiliateAddress: affiliate },
+        orderBy: { createdAt: 'desc' },
+      });
+
+      const baseRisk: RiskScoreLevel = (existing?.riskLevel as RiskScoreLevel | undefined) ?? 'LOW';
+      let nextRisk: RiskScoreLevel = baseRisk;
+      let isAnomaly = existing?.isAnomaly ?? false;
+      let isPaused = existing?.isPaused ?? false;
+
+      if (item.mlAnomalyScore > 0.85) {
+        const targetRisk: RiskScoreLevel = item.mlAnomalyScore >= 0.95 ? 'CRITICAL' : 'HIGH';
+        nextRisk = elevateRiskLevel(baseRisk, targetRisk);
+        isAnomaly = true;
+        if (nextRisk === 'CRITICAL') {
+          isPaused = true;
+        }
+        elevatedCount++;
+      } else if (item.mlAnomalyScore >= 0.65) {
+        nextRisk = elevateRiskLevel(baseRisk, 'MEDIUM');
+      }
+
+      const mlNote = `ML anomaly score ${item.mlAnomalyScore.toFixed(4)} (model=${item.modelVersion})`;
+      const reason = existing?.reason ? `${existing.reason}; ${mlNote}` : mlNote;
+
+      const created = await prisma.fraudRecord.create({
+        data: {
+          campaignId: item.campaignId,
+          affiliateAddress: affiliate,
+          riskLevel: nextRisk,
+          velocityZScore: existing?.velocityZScore ?? Number((item.mlAnomalyScore * 4).toFixed(2)),
+          isAnomaly,
+          isPaused,
+          reason,
+        },
+      });
+
+      results.push({
+        id: created.id,
+        affiliateAddress: affiliate,
+        campaignId: item.campaignId,
+        mlAnomalyScore: item.mlAnomalyScore,
+        modelVersion: item.modelVersion,
+        riskLevel: nextRisk,
+        isAnomaly,
+        isPaused,
+      });
+    }
+
+    return {
+      processed: results.length,
+      elevatedCount,
+      modelVersions: Array.from(modelVersions),
+      results,
+    };
+  }
+}
