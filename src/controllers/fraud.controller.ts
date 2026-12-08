@@ -20,6 +20,16 @@ const pauseAffiliateSchema = z.object({
   reason: z.string().optional()
 });
 
+
+const incidentsQuerySchema = z.object({
+  campaignId: z.string().min(1).optional(),
+  minRisk: z.enum(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']).optional(),
+  from: z.string().datetime().optional(),
+  to: z.string().datetime().optional(),
+  limit: z.coerce.number().int().min(1).max(200).optional(),
+  offset: z.coerce.number().int().min(0).optional(),
+});
+
 export class FraudController {
   async evaluateRisk(req: Request, res: Response) {
     try {
@@ -63,5 +73,18 @@ export class FraudController {
       res.status(500).json({ error: error.message });
     }
   }
-}
 
+  async listIncidents(req: Request, res: Response) {
+    try {
+      const parsed = incidentsQuerySchema.parse(req.query);
+      const report = await fraudService.getFraudIncidents(parsed);
+      res.status(200).json(report);
+    } catch (error: any) {
+      if (error instanceof z.ZodError) {
+        res.status(400).json({ error: (error as z.ZodError).issues });
+        return;
+      }
+      res.status(500).json({ error: error.message });
+    }
+  }
+}

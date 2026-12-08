@@ -13,6 +13,23 @@ export interface EvaluateFraudInput {
 
 export type RiskScoreLevel = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
 
+
+export interface FraudIncidentsQuery {
+  campaignId?: string;
+  minRisk?: RiskScoreLevel;
+  from?: string;
+  to?: string;
+  limit?: number;
+  offset?: number;
+}
+
+const RISK_ORDER: Record<RiskScoreLevel, number> = {
+  LOW: 0,
+  MEDIUM: 1,
+  HIGH: 2,
+  CRITICAL: 3,
+};
+
 export class FraudService {
   async evaluateRisk(input: EvaluateFraudInput) {
     const affiliate = input.affiliateAddress.toLowerCase();
@@ -102,5 +119,40 @@ export class FraudService {
       updatedAt: new Date()
     };
   }
-}
 
+  async getFraudIncidents(query: FraudIncidentsQuery = {}) {
+    const limit = Math.min(Math.max(query.limit ?? 50, 1), 200);
+    const offset = Math.max(query.offset ?? 0, 0);
+    const minRank = query.minRisk ? RISK_ORDER[query.minRisk] : 0;
+    const fromMs = query.from ? new Date(query.from).getTime() : null;
+    const toMs = query.to ? new Date(query.to).getTime() : null;
+
+    const where: Record<string, unknown> = {};
+    if (query.campaignId) {
+      where.campaignId = query.campaignId;
+    }
+
+    const all = await prisma.fraudRecord.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+    });
+
+    const filtered = all.filter((rec) => {
+      const rank = RISK_ORDER[(rec.riskLevel as RiskScoreLevel) ?? 'LOW'] ?? 0;
+      if (rank < minRank) return false;
+      const ts = new Date(rec.createdAt).getTime();
+      if (fromMs !== null && ts < fromMs) return false;
+      if (toMs !== null && ts > toMs) return false;
+      return true;
+    });
+
+    const items = filtered.slice(offset, offset + limit);
+    return {
+      items,
+      total: filtered.length,
+      limit,
+      offset,
+      hasMore: offset + items.length < filtered.length,
+    };
+  }
+}
