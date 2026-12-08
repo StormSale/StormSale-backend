@@ -165,3 +165,7 @@ curl http://localhost:3000/health
 ## 📄 License
 
 This project is licensed under the **MIT License** - see the [LICENSE](LICENSE) file for details.
+
+## Multi-Network Stellar Configuration
+
+Set `STELLAR_NETWORK` to `TESTNET`, `FUTURENET`, or `MAINNET` (defaults to `TESTNET`). `src/config/stellar.ts` automatically resolves the corresponding Horizon URL, Soroban RPC URL, and Network Passphrase, and validates `STORMSALE_CONTRACT_ID` (or network-specific `STORMSALE_CONTRACT_ID_<NETWORK>`) against `STELLAR_NETWORK` to prevent cross-network mismatches.
