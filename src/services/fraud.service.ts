@@ -1,4 +1,7 @@
 import { prisma } from '../config/prisma';
+import { WebhookService, WebhookDeliveryReceipt } from './webhook.service';
+
+const webhookService = new WebhookService();
 
 export interface EvaluateFraudInput {
   campaignId: string;
@@ -56,7 +59,7 @@ export class FraudService {
 
     const isPaused = existing?.isPaused || riskLevel === 'CRITICAL';
 
-    return prisma.fraudRecord.create({
+    const record = await prisma.fraudRecord.create({
       data: {
         campaignId: input.campaignId,
         affiliateAddress: affiliate,
@@ -67,6 +70,30 @@ export class FraudService {
         reason: reasons.length > 0 ? reasons.join('; ') : 'Normal telemetry bounds',
       }
     });
+
+    let webhookAlerts: WebhookDeliveryReceipt[] = [];
+    if (riskLevel === 'HIGH' || riskLevel === 'CRITICAL') {
+      const campaign = await prisma.campaign.findUnique({
+        where: { id: input.campaignId },
+      });
+      webhookAlerts = await webhookService.dispatchFraudAnomaly(
+        {
+          campaignId: input.campaignId,
+          affiliateAddress: affiliate,
+          riskLevel,
+          zScore,
+          reasons,
+          timeDeltaSeconds,
+        },
+        campaign?.organizationId ?? undefined
+      );
+    }
+
+    return {
+      ...record,
+      webhookAlertsDispatched: webhookAlerts.length,
+      webhookAlerts,
+    };
   }
 
   async getAffiliateRiskProfile(affiliateAddress: string) {

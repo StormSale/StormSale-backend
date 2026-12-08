@@ -405,7 +405,9 @@ function createInMemoryPrisma() {
         } else if (data.totalDeliveries !== undefined) {
           wh.totalDeliveries = data.totalDeliveries;
         }
-        Object.assign(wh, data, { updatedAt: new Date() });
+        const rest = { ...data };
+        delete rest.totalDeliveries;
+        Object.assign(wh, rest, { updatedAt: new Date() });
         return wh;
       },
     },
