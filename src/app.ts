@@ -7,10 +7,13 @@ import referralRoutes from './routes/referral.routes';
 import fraudRoutes from './routes/fraud.routes';
 import shortLinkRoutes from './routes/shortlink.routes';
 import webhookRoutes from './routes/webhook.routes';
+import { securityHeaders, strictCorsOptions } from './middlewares/security.middleware';
 
 const app = express();
 
-app.use(cors());
+app.disable('x-powered-by');
+app.use(securityHeaders);
+app.use(cors(strictCorsOptions));
 app.use(express.json());
 
 // API Routes
