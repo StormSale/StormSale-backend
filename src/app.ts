@@ -7,6 +7,7 @@ import referralRoutes from './routes/referral.routes';
 import fraudRoutes from './routes/fraud.routes';
 import shortLinkRoutes from './routes/shortlink.routes';
 import webhookRoutes from './routes/webhook.routes';
+import { errorHandler } from './middlewares/errorHandler.middleware';
 
 const app = express();
 
@@ -26,6 +27,9 @@ app.use('/api/webhooks', webhookRoutes);
 app.get('/health', (req, res) => {
   res.status(200).json({ status: 'OK', timestamp: new Date() });
 });
+
+// Centralized error handler (must be registered after routes)
+app.use(errorHandler);
 
 export { app };
 export default app;
