@@ -1,5 +1,6 @@
 import express from 'express';
-import cors from 'cors';
+import cors, { CorsOptions } from 'cors';
+import helmet from 'helmet';
 import userRoutes from './routes/user.routes';
 import campaignRoutes from './routes/campaign.routes';
 import organizationRoutes from './routes/organization.routes';
@@ -10,7 +11,33 @@ import webhookRoutes from './routes/webhook.routes';
 
 const app = express();
 
-app.use(cors());
+app.disable('x-powered-by');
+app.use(helmet());
+
+const ALLOWED_ORIGIN_PATTERNS: RegExp[] = [
+  /^https?:\/\/stormsale\.io(?::\d+)?$/i,
+  /^https?:\/\/[a-z0-9-]+\.stormsale\.io(?::\d+)?$/i,
+  /^https?:\/\/localhost:3000$/i,
+];
+
+export function isAllowedOrigin(origin: string): boolean {
+  return ALLOWED_ORIGIN_PATTERNS.some((pattern) => pattern.test(origin));
+}
+
+export const corsOptions: CorsOptions = {
+  origin: (origin, callback) => {
+    if (!origin || isAllowedOrigin(origin)) {
+      callback(null, true);
+      return;
+    }
+    callback(new Error(`Origin ${origin} not allowed by CORS`));
+  },
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
+  credentials: true,
+};
+
+app.use(cors(corsOptions));
 app.use(express.json());
 
 // API Routes
