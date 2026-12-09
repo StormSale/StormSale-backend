@@ -149,6 +149,7 @@ model WebhookEndpoint {
   url            String
   secret         String
   events         String       // Comma separated event types
+  apiVersion     String       @default("2026-11-01")
   isActive       Boolean      @default(true)
   failureCount   Int          @default(0)
   totalDeliveries Int         @default(0)
