@@ -1,5 +1,6 @@
 import express from 'express';
 import cors from 'cors';
+import { metricsHandler, metricsMiddleware } from './middlewares/metrics.middleware';
 import userRoutes from './routes/user.routes';
 import campaignRoutes from './routes/campaign.routes';
 import organizationRoutes from './routes/organization.routes';
@@ -12,6 +13,7 @@ const app = express();
 
 app.use(cors());
 app.use(express.json());
+app.use(metricsMiddleware);
 
 // API Routes
 app.use('/api/users', userRoutes);
@@ -21,6 +23,9 @@ app.use('/api/referrals', referralRoutes);
 app.use('/api/fraud', fraudRoutes);
 app.use('/api/links', shortLinkRoutes);
 app.use('/api/webhooks', webhookRoutes);
+
+// Prometheus metrics endpoint
+app.get('/metrics', metricsHandler);
 
 // Health check endpoint
 app.get('/health', (req, res) => {
