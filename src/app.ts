@@ -1,4 +1,4 @@
-import express from 'express';
+import express, { NextFunction, Request, Response } from 'express';
 import cors from 'cors';
 import userRoutes from './routes/user.routes';
 import campaignRoutes from './routes/campaign.routes';
@@ -10,8 +10,10 @@ import webhookRoutes from './routes/webhook.routes';
 
 const app = express();
 
+export const JSON_BODY_LIMIT = '100kb';
+
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: JSON_BODY_LIMIT }));
 
 // API Routes
 app.use('/api/users', userRoutes);
@@ -25,6 +27,21 @@ app.use('/api/webhooks', webhookRoutes);
 // Health check endpoint
 app.get('/health', (req, res) => {
   res.status(200).json({ status: 'OK', timestamp: new Date() });
+});
+
+interface BodyParserError extends Error {
+  status?: number;
+  statusCode?: number;
+  type?: string;
+}
+
+// Reject oversized JSON payloads with HTTP 413 Payload Too Large
+app.use((err: BodyParserError, _req: Request, res: Response, next: NextFunction) => {
+  if (err.type === 'entity.too.large' || err.status === 413 || err.statusCode === 413) {
+    res.status(413).json({ error: 'Payload Too Large' });
+    return;
+  }
+  next(err);
 });
 
 export { app };
