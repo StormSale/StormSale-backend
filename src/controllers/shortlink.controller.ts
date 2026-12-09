@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { ShortLinkService } from '../services/shortlink.service';
+import { isSocialCrawler, renderOpenGraphPreviewHtml } from '../utils/og-preview';
 import { z } from 'zod';
 
 const shortLinkService = new ShortLinkService();
@@ -39,6 +40,25 @@ export class ShortLinkController {
         return;
       }
 
+      const userAgent = req.headers['user-agent'] as string | undefined;
+      if (isSocialCrawler(userAgent)) {
+        const campaign = (link as any).campaign;
+        const html = renderOpenGraphPreviewHtml({
+          title: campaign?.title || 'StormSale Campaign',
+          description: campaign?.description || 'Verified affiliate campaign on StormSale',
+          imageUrl: campaign?.logoUrl || `${new URL(link.targetUrl).origin}/og-image.png`,
+          targetUrl: link.targetUrl,
+        });
+        res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').send(html);
+        return;
+      }
+
+      const accept = (req.headers['accept'] as string | undefined) || '';
+      if (accept.includes('text/html') && req.query.format !== 'json') {
+        res.redirect(302, link.targetUrl);
+        return;
+      }
+
       res.status(200).json(link);
     } catch (error: any) {
       res.status(500).json({ error: error.message });
@@ -55,4 +75,3 @@ export class ShortLinkController {
     }
   }
 }
-
