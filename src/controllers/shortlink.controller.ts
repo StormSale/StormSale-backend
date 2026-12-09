@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { ShortLinkService } from '../services/shortlink.service';
+import { ShortLinkService, ShortLinkError } from '../services/shortlink.service';
 import { z } from 'zod';
 
 const shortLinkService = new ShortLinkService();
@@ -9,6 +9,11 @@ const createShortLinkSchema = z.object({
   targetUrl: z.string().url("Valid destination targetUrl is required"),
   campaignId: z.string().min(1),
   affiliateWallet: z.string().regex(/^G[A-Z2-7]{55}$/, "Invalid Stellar affiliate wallet address")
+});
+
+
+const ownerActionSchema = z.object({
+  affiliateWallet: z.string().regex(/^G[A-Z2-7]{55}$/, "Invalid Stellar affiliate wallet address"),
 });
 
 export class ShortLinkController {
@@ -41,6 +46,7 @@ export class ShortLinkController {
 
       res.status(200).json(link);
     } catch (error: any) {
+      if (error instanceof ShortLinkError) { res.status(error.statusCode).json({ error: error.message }); return; }
       res.status(500).json({ error: error.message });
     }
   }
@@ -54,5 +60,42 @@ export class ShortLinkController {
       res.status(500).json({ error: error.message });
     }
   }
-}
 
+  async archiveShortLink(req: Request, res: Response) {
+    try {
+      const { slug } = req.params;
+      const { affiliateWallet } = ownerActionSchema.parse(req.body);
+      const result = await shortLinkService.archiveShortLink(slug as string, affiliateWallet);
+      res.status(200).json(result);
+    } catch (error: any) {
+      if (error instanceof z.ZodError) {
+        res.status(400).json({ error: error.issues });
+        return;
+      }
+      if (error instanceof ShortLinkError) {
+        res.status(error.statusCode).json({ error: error.message });
+        return;
+      }
+      res.status(500).json({ error: error.message });
+    }
+  }
+
+  async resetShortLinkStats(req: Request, res: Response) {
+    try {
+      const { slug } = req.params;
+      const { affiliateWallet } = ownerActionSchema.parse(req.body);
+      const result = await shortLinkService.resetShortLinkStats(slug as string, affiliateWallet);
+      res.status(200).json(result);
+    } catch (error: any) {
+      if (error instanceof z.ZodError) {
+        res.status(400).json({ error: error.issues });
+        return;
+      }
+      if (error instanceof ShortLinkError) {
+        res.status(error.statusCode).json({ error: error.message });
+        return;
+      }
+      res.status(500).json({ error: error.message });
+    }
+  }
+}
