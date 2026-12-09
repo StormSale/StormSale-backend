@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { ShortLinkService } from '../services/shortlink.service';
 import { z } from 'zod';
+import { isReservedSlug } from '../config/reservedWords';
 
 const shortLinkService = new ShortLinkService();
 
@@ -15,6 +16,10 @@ export class ShortLinkController {
   async createShortLink(req: Request, res: Response) {
     try {
       const parsed = createShortLinkSchema.parse(req.body);
+      if (parsed.slug && isReservedSlug(parsed.slug)) {
+        res.status(400).json({ error: `Slug '${parsed.slug}' is reserved and cannot be claimed` });
+        return;
+      }
       const link = await shortLinkService.createShortLink(parsed);
       res.status(201).json(link);
     } catch (error: any) {
