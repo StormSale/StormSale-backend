@@ -8,6 +8,14 @@ export interface CreateShortLinkInput {
   affiliateWallet: string;
 }
 
+
+export interface BulkCreateShortLinksInput {
+  campaignId: string;
+  affiliateWallet: string;
+  targetUrl?: string;
+  channels: string[];
+}
+
 export class ShortLinkService {
   async createShortLink(data: CreateShortLinkInput) {
     const slug = (data.slug && data.slug.trim().length > 0)
@@ -71,5 +79,32 @@ export class ShortLinkService {
     return prisma.shortLink.findMany({
       where: { affiliateWallet: affiliateWallet.toLowerCase() }
     });
+  }
+
+  async createBulkShortLinks(data: BulkCreateShortLinksInput) {
+    const baseTarget = data.targetUrl || `https://stormsale.io/c/${data.campaignId}`;
+    const created = [];
+    const seenChannels = new Set<string>();
+
+    for (const rawChannel of data.channels) {
+      const channel = rawChannel.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+      if (!channel || seenChannels.has(channel)) continue;
+      seenChannels.add(channel);
+
+      const suffix = crypto.randomBytes(3).toString('hex');
+      const slug = `${channel.slice(0, 12)}-${suffix}`;
+      const separator = baseTarget.includes('?') ? '&' : '?';
+      const taggedUrl = `${baseTarget}${separator}subId=${encodeURIComponent(channel)}`;
+
+      const link = await this.createShortLink({
+        slug,
+        targetUrl: taggedUrl,
+        campaignId: data.campaignId,
+        affiliateWallet: data.affiliateWallet,
+      });
+
+      created.push({ ...link, channel, subId: channel });
+    }
+    return created;
   }
 }

@@ -11,6 +11,14 @@ const createShortLinkSchema = z.object({
   affiliateWallet: z.string().regex(/^G[A-Z2-7]{55}$/, "Invalid Stellar affiliate wallet address")
 });
 
+
+const bulkCreateShortLinksSchema = z.object({
+  campaignId: z.string().min(1),
+  affiliateWallet: z.string().regex(/^G[A-Z2-7]{55}$/, "Invalid Stellar affiliate wallet address"),
+  targetUrl: z.string().url("Valid destination targetUrl is required").optional(),
+  channels: z.array(z.string().min(1).max(32)).min(1, "At least one channel is required").max(20),
+});
+
 export class ShortLinkController {
   async createShortLink(req: Request, res: Response) {
     try {
@@ -54,5 +62,18 @@ export class ShortLinkController {
       res.status(500).json({ error: error.message });
     }
   }
-}
 
+  async createBulkShortLinks(req: Request, res: Response) {
+    try {
+      const parsed = bulkCreateShortLinksSchema.parse(req.body);
+      const links = await shortLinkService.createBulkShortLinks(parsed);
+      res.status(201).json({ count: links.length, links });
+    } catch (error: any) {
+      if (error instanceof z.ZodError) {
+        res.status(400).json({ error: error.issues });
+        return;
+      }
+      res.status(400).json({ error: error.message });
+    }
+  }
+}
