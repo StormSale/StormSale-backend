@@ -13,14 +13,42 @@ export interface EvaluateFraudInput {
 
 export type RiskScoreLevel = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
 
+export const INSTANT_CONVERSION_THRESHOLD_SECONDS = 2.0;
+export const INSTANT_CONVERSION_REASON = 'Instant click-to-conversion delta (< 2.0s)';
+
+export interface InstantConversionCheck {
+  timeDeltaSeconds: number;
+  isInstantAnomaly: boolean;
+  reason: string | null;
+}
+
+export function detectInstantConversion(
+  clickTimestamp: string,
+  conversionTimestamp: string,
+  thresholdSeconds: number = INSTANT_CONVERSION_THRESHOLD_SECONDS
+): InstantConversionCheck {
+  const clickTime = new Date(clickTimestamp).getTime();
+  const convTime = new Date(conversionTimestamp).getTime();
+  if (Number.isNaN(clickTime) || Number.isNaN(convTime)) {
+    throw new Error('Invalid clickTimestamp or conversionTimestamp');
+  }
+  const timeDeltaSeconds = Number(Math.max(0, (convTime - clickTime) / 1000).toFixed(3));
+  const isInstantAnomaly = timeDeltaSeconds < thresholdSeconds;
+  return {
+    timeDeltaSeconds,
+    isInstantAnomaly,
+    reason: isInstantAnomaly ? INSTANT_CONVERSION_REASON : null,
+  };
+}
+
 export class FraudService {
   async evaluateRisk(input: EvaluateFraudInput) {
     const affiliate = input.affiliateAddress.toLowerCase();
-    const clickTime = new Date(input.clickTimestamp).getTime();
-    const convTime = new Date(input.conversionTimestamp).getTime();
-    const timeDeltaSeconds = Math.max(0, (convTime - clickTime) / 1000);
-
-    const isInstantAnomaly = timeDeltaSeconds < 2.0;
+    const instantCheck = detectInstantConversion(
+      input.clickTimestamp,
+      input.conversionTimestamp
+    );
+    const { timeDeltaSeconds, isInstantAnomaly } = instantCheck;
 
     const velocity = input.velocityPerMinute ?? 1.0;
     const mean = input.campaignMeanVelocity ?? 2.0;
@@ -34,13 +62,13 @@ export class FraudService {
 
     if (isVelocityAnomaly && isInstantAnomaly) {
       riskLevel = 'CRITICAL';
-      reasons.push('High burst velocity (Z >= 3.0) combined with sub-2s click-to-conversion delta');
+      reasons.push(`High burst velocity (Z >= 3.0); ${INSTANT_CONVERSION_REASON}`);
     } else if (isVelocityAnomaly) {
       riskLevel = 'HIGH';
       reasons.push(`Velocity burst anomaly: Z-score is ${zScore} (> 3.0 standard deviations)`);
     } else if (isInstantAnomaly) {
       riskLevel = 'HIGH';
-      reasons.push(`Instant click-to-conversion anomaly: ${timeDeltaSeconds}s elapsed (< 2.0s threshold)`);
+      reasons.push(INSTANT_CONVERSION_REASON);
     } else if (zScore >= 2.0) {
       riskLevel = 'MEDIUM';
       reasons.push(`Elevated velocity: Z-score is ${zScore} (> 2.0 standard deviations)`);
@@ -56,7 +84,7 @@ export class FraudService {
 
     const isPaused = existing?.isPaused || riskLevel === 'CRITICAL';
 
-    return prisma.fraudRecord.create({
+    const record = await prisma.fraudRecord.create({
       data: {
         campaignId: input.campaignId,
         affiliateAddress: affiliate,
@@ -67,6 +95,12 @@ export class FraudService {
         reason: reasons.length > 0 ? reasons.join('; ') : 'Normal telemetry bounds',
       }
     });
+
+    return {
+      ...record,
+      isInstantAnomaly,
+      timeDeltaSeconds,
+    };
   }
 
   async getAffiliateRiskProfile(affiliateAddress: string) {
