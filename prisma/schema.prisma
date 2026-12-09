@@ -90,8 +90,9 @@ model Click {
   campaign        Campaign @relation(fields: [campaignId], references: [id])
   affiliateWallet String   // The wallet address of the affiliate who shared the link
   ipHash          String   // Hashed IP for uniqueness tracking without storing PII
-  subId           String?  // Optional sub-campaign / traffic source
-  createdAt       DateTime @default(now())
+  subId             String?  // Optional sub-campaign / traffic source
+  isExpiredRedirect Boolean  @default(false)
+  createdAt         DateTime @default(now())
 }
 
 model ReferralRelation {
@@ -134,8 +135,10 @@ model ShortLink {
   campaignId      String
   campaign        Campaign @relation(fields: [campaignId], references: [id])
   affiliateWallet String
-  clicksCount     Int      @default(0)
-  createdAt       DateTime @default(now())
+  clicksCount     Int       @default(0)
+  expiresAt       DateTime?
+  fallbackUrl     String?
+  createdAt       DateTime  @default(now())
   updatedAt       DateTime @updatedAt
 
   @@index([affiliateWallet])

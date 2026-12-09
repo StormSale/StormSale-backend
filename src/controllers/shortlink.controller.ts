@@ -8,7 +8,9 @@ const createShortLinkSchema = z.object({
   slug: z.string().regex(/^[a-zA-Z0-9_-]{3,32}$/, "Slug must be 3-32 alphanumeric characters, dashes, or underscores").optional(),
   targetUrl: z.string().url("Valid destination targetUrl is required"),
   campaignId: z.string().min(1),
-  affiliateWallet: z.string().regex(/^G[A-Z2-7]{55}$/, "Invalid Stellar affiliate wallet address")
+  affiliateWallet: z.string().regex(/^G[A-Z2-7]{55}$/, "Invalid Stellar affiliate wallet address"),
+  expiresAt: z.string().datetime({ offset: true }).optional().nullable(),
+  fallbackUrl: z.string().url("Valid fallbackUrl is required").optional().nullable(),
 });
 
 export class ShortLinkController {

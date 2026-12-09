@@ -115,6 +115,7 @@ function createInMemoryPrisma() {
       async create({ data }: any) {
         const click = {
           id: "clk-" + Math.random().toString(36).substring(2, 9),
+          isExpiredRedirect: Boolean(data.isExpiredRedirect ?? false),
           ...data,
           createdAt: new Date(),
         };
@@ -332,6 +333,8 @@ function createInMemoryPrisma() {
           campaignId: data.campaignId,
           affiliateWallet: data.affiliateWallet.toLowerCase(),
           clicksCount: Number(data.clicksCount ?? 0),
+          expiresAt: data.expiresAt ? new Date(data.expiresAt) : null,
+          fallbackUrl: data.fallbackUrl ?? null,
           createdAt: new Date(),
           updatedAt: new Date(),
         };
