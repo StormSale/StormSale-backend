@@ -147,7 +147,9 @@ model WebhookEndpoint {
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   name           String
   url            String
-  secret         String
+  secret          String
+  previousSecret  String?
+  secretExpiresAt DateTime?
   events         String       // Comma separated event types
   isActive       Boolean      @default(true)
   failureCount   Int          @default(0)
