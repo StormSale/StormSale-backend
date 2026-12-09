@@ -1,4 +1,5 @@
 import { prisma } from '../config/prisma';
+import { defaultVelocityTracker, VelocityTrackerService } from './redis.service';
 
 export interface EvaluateFraudInput {
   campaignId: string;
@@ -14,6 +15,8 @@ export interface EvaluateFraudInput {
 export type RiskScoreLevel = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
 
 export class FraudService {
+  constructor(private readonly velocityTracker: VelocityTrackerService = defaultVelocityTracker) {}
+
   async evaluateRisk(input: EvaluateFraudInput) {
     const affiliate = input.affiliateAddress.toLowerCase();
     const clickTime = new Date(input.clickTimestamp).getTime();
@@ -22,7 +25,7 @@ export class FraudService {
 
     const isInstantAnomaly = timeDeltaSeconds < 2.0;
 
-    const velocity = input.velocityPerMinute ?? 1.0;
+    const velocity = input.velocityPerMinute ?? await this.velocityTracker.recordAndGetVelocity(affiliate, input.campaignId, convTime);
     const mean = input.campaignMeanVelocity ?? 2.0;
     const stdDev = input.campaignStdDev && input.campaignStdDev > 0 ? input.campaignStdDev : 1.0;
 
