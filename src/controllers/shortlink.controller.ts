@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { ShortLinkService } from '../services/shortlink.service';
+import { ShortLinkService, parseAttributionParams } from '../services/shortlink.service';
 import { z } from 'zod';
 
 const shortLinkService = new ShortLinkService();
@@ -17,12 +17,13 @@ export class ShortLinkController {
       const parsed = createShortLinkSchema.parse(req.body);
       const link = await shortLinkService.createShortLink(parsed);
       res.status(201).json(link);
-    } catch (error: any) {
+    } catch (error: unknown) {
       if (error instanceof z.ZodError) {
-        res.status(400).json({ error: (error as z.ZodError).issues });
+        res.status(400).json({ error: error.issues });
         return;
       }
-      res.status(400).json({ error: error.message });
+      const message = error instanceof Error ? error.message : 'Unexpected error';
+      res.status(400).json({ error: message });
     }
   }
 
@@ -30,9 +31,9 @@ export class ShortLinkController {
     try {
       const { slug } = req.params;
       const ipHash = (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || '127.0.0.1';
-      const subId = req.query.subId as string | undefined;
+      const attribution = parseAttributionParams(req.query as Record<string, unknown>);
 
-      const link = await shortLinkService.resolveShortLink(slug as string, ipHash, subId);
+      const link = await shortLinkService.resolveShortLink(slug as string, ipHash, attribution);
 
       if (!link) {
         res.status(404).json({ error: 'Short link not found' });
@@ -40,8 +41,9 @@ export class ShortLinkController {
       }
 
       res.status(200).json(link);
-    } catch (error: any) {
-      res.status(500).json({ error: error.message });
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Unexpected error';
+      res.status(500).json({ error: message });
     }
   }
 
@@ -50,9 +52,9 @@ export class ShortLinkController {
       const { affiliateWallet } = req.params;
       const links = await shortLinkService.getAffiliateLinks(affiliateWallet as string);
       res.status(200).json(links);
-    } catch (error: any) {
-      res.status(500).json({ error: error.message });
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Unexpected error';
+      res.status(500).json({ error: message });
     }
   }
 }
-
