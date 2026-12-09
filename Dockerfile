@@ -25,15 +25,18 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=3000
 
-COPY package*.json ./
-RUN npm ci --omit=dev && npm cache clean --force
+COPY --chown=node:node package*.json ./
+RUN npm ci --omit=dev --no-audit --no-fund \
+  && npm cache clean --force \
+  && rm -rf /root/.npm /tmp/*
 
-COPY prisma ./prisma/
-RUN npx prisma generate
+# Copy pre-generated Prisma client & schema from builder (avoids pulling prisma CLI in runner)
+COPY --from=builder --chown=node:node /app/node_modules/.prisma ./node_modules/.prisma
+COPY --from=builder --chown=node:node /app/node_modules/@prisma/client ./node_modules/@prisma/client
+COPY --from=builder --chown=node:node /app/prisma ./prisma
+COPY --from=builder --chown=node:node /app/dist ./dist
 
-COPY --from=builder /app/dist ./dist
-
-# Run as non-root unprivileged user
+# Run as unprivileged non-root user
 USER node
 
 EXPOSE 3000

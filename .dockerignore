@@ -1,0 +1,30 @@
+# Dependencies & build artifacts
+node_modules
+dist
+coverage
+*.tsbuildinfo
+
+# Version control & CI
+.git
+.gitignore
+.github
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Tests & docs
+src/tests
+src/test.ts
+*.md
+LICENSE
+scripts
+
+# Docker files & logs
+Dockerfile*
+docker-compose*.yml
+.dockerignore
+*.log
+npm-debug.log*
+.DS_Store
