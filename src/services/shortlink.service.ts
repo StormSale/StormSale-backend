@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { prisma } from '../config/prisma';
+import { defaultClickBuffer, ClickEventBuffer } from '../buffers/click.buffer';
 
 export interface CreateShortLinkInput {
   slug?: string;
@@ -9,6 +10,12 @@ export interface CreateShortLinkInput {
 }
 
 export class ShortLinkService {
+  private readonly clickBuffer: ClickEventBuffer;
+
+  constructor(clickBuffer: ClickEventBuffer = defaultClickBuffer) {
+    this.clickBuffer = clickBuffer;
+  }
+
   async createShortLink(data: CreateShortLinkInput) {
     const slug = (data.slug && data.slug.trim().length > 0)
       ? data.slug.trim().toLowerCase()
@@ -49,15 +56,13 @@ export class ShortLinkService {
       data: { clicksCount: { increment: 1 } }
     });
 
-    // Record click event
+    // Buffer click event for micro-batched createMany writes
     if (ipHash) {
-      await prisma.click.create({
-        data: {
-          campaignId: link.campaignId,
-          affiliateWallet: link.affiliateWallet,
-          ipHash,
-          subId: subId || null,
-        }
+      this.clickBuffer.enqueue({
+        campaignId: link.campaignId,
+        affiliateWallet: link.affiliateWallet,
+        ipHash,
+        subId: subId || null,
       });
     }
 
