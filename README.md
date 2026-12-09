@@ -165,3 +165,15 @@ curl http://localhost:3000/health
 ## 📄 License
 
 This project is licensed under the **MIT License** - see the [LICENSE](LICENSE) file for details.
+
+## Multi-Network Stellar & Soroban Configuration
+
+Set `STELLAR_NETWORK` to `TESTNET`, `FUTURENET`, or `MAINNET` (default: `TESTNET`). `src/config/stellar.ts` automatically resolves the matching Horizon URL, Soroban RPC URL, and Network Passphrase, while allowing optional `HORIZON_URL` and `SOROBAN_RPC_URL` overrides:
+
+| `STELLAR_NETWORK` | Horizon URL | Soroban RPC URL | Network Passphrase |
+| --- | --- | --- | --- |
+| `TESTNET` | `https://horizon-testnet.stellar.org` | `https://soroban-testnet.stellar.org` | `Test SDF Network ; September 2015` |
+| `FUTURENET` | `https://horizon-futurenet.stellar.org` | `https://rpc-futurenet.stellar.org` | `Test SDF Future Network ; October 2022` |
+| `MAINNET` | `https://horizon.stellar.org` | `https://mainnet.sorobanrpc.com` | `Public Global Stellar Network ; September 2015` |
+
+Set `STORMSALE_CONTRACT_ID` (56-char StrKey `C...` address) and optionally `STORMSALE_CONTRACT_NETWORK` to enforce network-mismatch protection at startup.
