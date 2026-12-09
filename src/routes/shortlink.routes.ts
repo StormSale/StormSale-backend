@@ -5,8 +5,8 @@ const router = Router();
 const shortLinkController = new ShortLinkController();
 
 router.post('/', shortLinkController.createShortLink);
-router.get('/:slug', shortLinkController.resolveShortLink);
 router.get('/affiliate/:affiliateWallet', shortLinkController.getAffiliateLinks);
+router.get('/:slug/analytics', shortLinkController.getLinkAnalytics);
+router.get('/:slug', shortLinkController.resolveShortLink);
 
 export default router;
-
