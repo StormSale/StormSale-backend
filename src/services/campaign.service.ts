@@ -1,4 +1,25 @@
+import { OrgRole } from '@prisma/client';
 import { prisma } from '../config/prisma';
+
+export const EDITOR_RESTRICTED_CAMPAIGN_FIELDS = [
+  'commissionRate',
+  'clearingPeriod'
+] as const;
+
+export type RestrictedCampaignField = (typeof EDITOR_RESTRICTED_CAMPAIGN_FIELDS)[number];
+
+export class ForbiddenFinancialEditError extends Error {
+  public readonly statusCode = 403;
+  public readonly restrictedFields: RestrictedCampaignField[];
+
+  constructor(restrictedFields: RestrictedCampaignField[]) {
+    super(
+      `Forbidden: EDITOR role cannot modify financial campaign parameters (${restrictedFields.join(', ')})`
+    );
+    this.name = 'ForbiddenFinancialEditError';
+    this.restrictedFields = restrictedFields;
+  }
+}
 
 export interface CreateCampaignInput {
   title: string;
@@ -14,9 +35,58 @@ export interface CreateCampaignInput {
   organizationId?: string;
 }
 
+export interface UpdateCampaignInput {
+  title?: string;
+  description?: string;
+  tags?: string;
+  audience?: 'B2B' | 'B2C';
+  budget?: number;
+  currency?: string;
+  commissionRate?: number;
+  clearingPeriod?: number;
+}
+
+export function getRestrictedFinancialFieldsInPayload(
+  payload: UpdateCampaignInput
+): RestrictedCampaignField[] {
+  const found: RestrictedCampaignField[] = [];
+  if (payload.commissionRate !== undefined) {
+    found.push('commissionRate');
+  }
+  if (payload.clearingPeriod !== undefined) {
+    found.push('clearingPeriod');
+  }
+  return found;
+}
+
+export function assertEditorFinancialPermissions(
+  role: OrgRole | null | undefined,
+  payload: UpdateCampaignInput
+): void {
+  if (role !== 'EDITOR') {
+    return;
+  }
+  const restricted = getRestrictedFinancialFieldsInPayload(payload);
+  if (restricted.length > 0) {
+    throw new ForbiddenFinancialEditError(restricted);
+  }
+}
+
+export function sanitizeCampaignUpdateForRole(
+  role: OrgRole | null | undefined,
+  payload: UpdateCampaignInput
+): UpdateCampaignInput {
+  if (role !== 'EDITOR') {
+    return { ...payload };
+  }
+  const copy: UpdateCampaignInput = { ...payload };
+  delete copy.commissionRate;
+  delete copy.clearingPeriod;
+  return copy;
+}
+
 export class CampaignService {
   async createCampaign(data: CreateCampaignInput) {
-    // Ensure advertiser exists
     let user = await prisma.user.findUnique({
       where: { walletAddress: data.advertiserWallet.toLowerCase() }
     });
@@ -25,7 +95,7 @@ export class CampaignService {
       user = await prisma.user.create({
         data: {
           walletAddress: data.advertiserWallet.toLowerCase(),
-          role: "ADVERTISER"
+          role: 'ADVERTISER'
         }
       });
     }
@@ -54,8 +124,22 @@ export class CampaignService {
     });
   }
 
+  async updateCampaign(
+    id: string,
+    data: UpdateCampaignInput,
+    actorRole?: OrgRole | null
+  ) {
+    assertEditorFinancialPermissions(actorRole, data);
+    const updateData = sanitizeCampaignUpdateForRole(actorRole, data);
+
+    return prisma.campaign.update({
+      where: { id },
+      data: updateData
+    });
+  }
+
   async listCampaigns(filters?: { audience?: 'B2B' | 'B2C'; organizationId?: string }) {
-    const where: any = {};
+    const where: Record<string, string> = {};
     if (filters?.audience) where.audience = filters.audience;
     if (filters?.organizationId) where.organizationId = filters.organizationId;
 

@@ -6,6 +6,7 @@ const campaignController = new CampaignController();
 
 router.post('/', campaignController.createCampaign);
 router.get('/:id', campaignController.getCampaign);
+router.patch('/:id', campaignController.updateCampaign);
 router.get('/', campaignController.listCampaigns);
 
 export default router;
