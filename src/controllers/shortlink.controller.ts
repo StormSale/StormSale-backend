@@ -11,6 +11,15 @@ const createShortLinkSchema = z.object({
   affiliateWallet: z.string().regex(/^G[A-Z2-7]{55}$/, "Invalid Stellar affiliate wallet address")
 });
 
+const hexColorRegex = /^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+
+const qrQuerySchema = z.object({
+  format: z.enum(['png', 'svg']).default('png'),
+  size: z.coerce.number().int().min(64).max(2048).default(300),
+  darkColor: z.string().regex(hexColorRegex, 'darkColor must be a hex color like #000000').default('#000000'),
+  lightColor: z.string().regex(hexColorRegex, 'lightColor must be a hex color like #ffffff').default('#ffffff'),
+});
+
 export class ShortLinkController {
   async createShortLink(req: Request, res: Response) {
     try {
@@ -45,6 +54,35 @@ export class ShortLinkController {
     }
   }
 
+  async getShortLinkQr(req: Request, res: Response) {
+    try {
+      const { slug } = req.params;
+      const parsed = qrQuerySchema.parse(req.query);
+      const host = req.get('host');
+      const baseUrl = host ? `${req.protocol}://${host}` : undefined;
+
+      const qr = await shortLinkService.generateShortLinkQr(slug as string, {
+        ...parsed,
+        baseUrl,
+      });
+
+      if (!qr) {
+        res.status(404).json({ error: 'Short link not found' });
+        return;
+      }
+
+      res.setHeader('Content-Type', qr.contentType);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.status(200).send(qr.body);
+    } catch (error: any) {
+      if (error instanceof z.ZodError) {
+        res.status(400).json({ error: (error as z.ZodError).issues });
+        return;
+      }
+      res.status(500).json({ error: error.message });
+    }
+  }
+
   async getAffiliateLinks(req: Request, res: Response) {
     try {
       const { affiliateWallet } = req.params;
@@ -55,4 +93,3 @@ export class ShortLinkController {
     }
   }
 }
-

@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import QRCode from 'qrcode';
 import { prisma } from '../config/prisma';
 
 export interface CreateShortLinkInput {
@@ -6,6 +7,20 @@ export interface CreateShortLinkInput {
   targetUrl: string;
   campaignId: string;
   affiliateWallet: string;
+}
+
+export interface GenerateQrOptions {
+  format: 'png' | 'svg';
+  size: number;
+  darkColor: string;
+  lightColor: string;
+  baseUrl?: string;
+}
+
+export interface GeneratedQrResult {
+  contentType: 'image/png' | 'image/svg+xml';
+  body: Buffer | string;
+  trackedUrl: string;
 }
 
 export class ShortLinkService {
@@ -43,13 +58,11 @@ export class ShortLinkService {
       return null;
     }
 
-    // Increment clicks count in database
     await prisma.shortLink.update({
       where: { slug: link.slug },
       data: { clicksCount: { increment: 1 } }
     });
 
-    // Record click event
     if (ipHash) {
       await prisma.click.create({
         data: {
@@ -64,6 +77,51 @@ export class ShortLinkService {
     return {
       ...link,
       clicksCount: link.clicksCount + 1,
+    };
+  }
+
+  async generateShortLinkQr(slug: string, options: GenerateQrOptions): Promise<GeneratedQrResult | null> {
+    const link = await prisma.shortLink.findUnique({
+      where: { slug: slug.trim().toLowerCase() },
+    });
+
+    if (!link) {
+      return null;
+    }
+
+    const origin = (options.baseUrl || process.env.PUBLIC_BASE_URL || 'https://stormsale.io').replace(/\/+$/, '');
+    const trackedUrl = `${origin}/api/links/${link.slug}`;
+
+    const qrOpts = {
+      errorCorrectionLevel: 'H' as const,
+      width: options.size,
+      margin: 2,
+      color: {
+        dark: options.darkColor,
+        light: options.lightColor,
+      },
+    };
+
+    if (options.format === 'svg') {
+      const svgString = await QRCode.toString(trackedUrl, {
+        ...qrOpts,
+        type: 'svg',
+      });
+      return {
+        contentType: 'image/svg+xml',
+        body: svgString,
+        trackedUrl,
+      };
+    }
+
+    const pngBuffer = await QRCode.toBuffer(trackedUrl, {
+      ...qrOpts,
+      type: 'png',
+    });
+    return {
+      contentType: 'image/png',
+      body: pngBuffer,
+      trackedUrl,
     };
   }
 

@@ -12,7 +12,13 @@
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate deploy"
   },
-  "keywords": ["stellar", "soroban", "affiliate", "privacy", "web3"],
+  "keywords": [
+    "stellar",
+    "soroban",
+    "affiliate",
+    "privacy",
+    "web3"
+  ],
   "author": "Jibril Raji Qasim (AJDEV)",
   "license": "MIT",
   "description": "High-performance backend service for the StormSale decentralized affiliate protocol on Stellar",
@@ -21,6 +27,7 @@
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
+    "qrcode": "^1.5.4",
     "zod": "^4.4.3"
   },
   "devDependencies": {
@@ -29,6 +36,7 @@
     "@types/eslint__js": "^8.42.3",
     "@types/express": "^5.0.6",
     "@types/node": "^25.8.0",
+    "@types/qrcode": "^1.5.6",
     "eslint": "^10.4.0",
     "globals": "^17.6.0",
     "nodemon": "^3.1.14",
