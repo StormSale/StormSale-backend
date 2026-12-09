@@ -7,5 +7,7 @@ const campaignController = new CampaignController();
 router.post('/', campaignController.createCampaign);
 router.get('/:id', campaignController.getCampaign);
 router.get('/', campaignController.listCampaigns);
+router.post('/:id/budget-requests', campaignController.createBudgetRequest);
+router.post('/:id/budget-requests/:requestId/approve', campaignController.approveBudgetRequest);
 
 export default router;

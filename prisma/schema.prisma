@@ -80,6 +80,7 @@ model Campaign {
   clicks         Click[]
   shortLinks     ShortLink[]
   fraudRecords   FraudRecord[]
+  budgetRequests BudgetIncreaseRequest[]
   createdAt      DateTime        @default(now())
   updatedAt      DateTime        @updatedAt
 }
@@ -156,4 +157,25 @@ model WebhookEndpoint {
   updatedAt      DateTime     @updatedAt
 
   @@index([organizationId])
+}
+
+enum BudgetRequestStatus {
+  pending
+  approved
+  rejected
+}
+
+model BudgetIncreaseRequest {
+  id              String              @id @default(uuid())
+  campaignId      String
+  campaign        Campaign            @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  requestedAmount Float
+  requesterWallet String
+  status          BudgetRequestStatus @default(pending)
+  approverWallet  String?
+  rejectionNote   String?
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+
+  @@index([campaignId, status])
 }
