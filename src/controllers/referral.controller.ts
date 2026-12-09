@@ -1,3 +1,4 @@
+import { Readable } from 'stream';
 import { Request, Response } from 'express';
 import { ReferralService } from '../services/referral.service';
 import { z } from 'zod';
@@ -86,5 +87,38 @@ export class ReferralController {
       res.status(500).json({ error: error.message });
     }
   }
-}
 
+  async exportReferralMetrics(req: Request, res: Response) {
+    try {
+      const { recruiterAddress } = req.params;
+      const format = String(req.query.format || 'csv').toLowerCase();
+      if (format !== 'csv' && format !== 'json') {
+        res.status(400).json({ error: "Unsupported format. Use 'csv' or 'json'." });
+        return;
+      }
+
+      const safeName = String(recruiterAddress).toLowerCase().replace(/[^a-z0-9_-]/g, '');
+      const rows = await referralService.getReferralExportRows(recruiterAddress as string);
+
+      if (format === 'json') {
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="referrals-${safeName}.json"`);
+        res.status(200).json({
+          recruiterAddress: String(recruiterAddress).toLowerCase(),
+          exportedAt: new Date().toISOString(),
+          count: rows.length,
+          rows,
+        });
+        return;
+      }
+
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="referrals-${safeName}.csv"`);
+      res.status(200);
+      const stream = Readable.from(referralService.streamReferralRowsAsCsv(rows));
+      stream.pipe(res);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  }
+}

@@ -152,5 +152,73 @@ export class ReferralService {
       }
     });
   }
-}
 
+  async getReferralExportRows(recruiterAddress: string) {
+    const tree = await this.getRecruiterTree(recruiterAddress);
+    const rows: Array<{
+      wallet: string;
+      recruiterAddress: string;
+      tier: number;
+      recruitedAt: string;
+      salesCount: number;
+      salesVolumeXlm: number;
+      overrideEarnedXlm: number;
+      status: string;
+    }> = [];
+
+    for (const t1 of tree.tree) {
+      rows.push({
+        wallet: t1.childAddress,
+        recruiterAddress: t1.recruiterAddress,
+        tier: t1.tier ?? 1,
+        recruitedAt: new Date(t1.createdAt).toISOString(),
+        salesCount: Number(t1.salesCount ?? 0),
+        salesVolumeXlm: Number(t1.salesVolumeXlm ?? 0),
+        overrideEarnedXlm: Number(t1.overrideEarnedXlm ?? 0),
+        status: t1.status ?? 'active',
+      });
+      for (const t2 of (t1.children || [])) {
+        rows.push({
+          wallet: t2.childAddress,
+          recruiterAddress: t2.recruiterAddress,
+          tier: t2.tier ?? 2,
+          recruitedAt: new Date(t2.createdAt).toISOString(),
+          salesCount: Number(t2.salesCount ?? 0),
+          salesVolumeXlm: Number(t2.salesVolumeXlm ?? 0),
+          overrideEarnedXlm: Number(t2.overrideEarnedXlm ?? 0),
+          status: t2.status ?? 'active',
+        });
+      }
+    }
+    return rows;
+  }
+
+  *streamReferralRowsAsCsv(rows: Iterable<{
+    wallet: string;
+    recruiterAddress: string;
+    tier: number;
+    recruitedAt: string;
+    salesCount: number;
+    salesVolumeXlm: number;
+    overrideEarnedXlm: number;
+    status: string;
+  }>): Generator<string> {
+    const escapeCsv = (val: string | number) => {
+      const str = String(val);
+      return /[",\n\r]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+    };
+    yield 'wallet,recruiter_address,tier,recruited_at,sales_count,sales_volume_xlm,override_earned_xlm,status\n';
+    for (const r of rows) {
+      yield [
+        escapeCsv(r.wallet),
+        escapeCsv(r.recruiterAddress),
+        r.tier,
+        escapeCsv(r.recruitedAt),
+        r.salesCount,
+        r.salesVolumeXlm,
+        r.overrideEarnedXlm,
+        escapeCsv(r.status),
+      ].join(',') + '\n';
+    }
+  }
+}
