@@ -9,6 +9,7 @@ export interface EvaluateFraudInput {
   velocityPerMinute?: number;
   campaignMeanVelocity?: number;
   campaignStdDev?: number;
+  sameIpConcentrationRatio?: number;
 }
 
 export type RiskScoreLevel = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
@@ -28,6 +29,8 @@ export class FraudService {
 
     const zScore = Number(((velocity - mean) / stdDev).toFixed(2));
     const isVelocityAnomaly = zScore >= 3.0;
+    const ipRatio = input.sameIpConcentrationRatio ?? 0;
+    const isProxyConcentration = ipRatio >= 0.8;
 
     let riskLevel: RiskScoreLevel = 'LOW';
     const reasons: string[] = [];
@@ -41,12 +44,15 @@ export class FraudService {
     } else if (isInstantAnomaly) {
       riskLevel = 'HIGH';
       reasons.push(`Instant click-to-conversion anomaly: ${timeDeltaSeconds}s elapsed (< 2.0s threshold)`);
+    } else if (isProxyConcentration) {
+      riskLevel = 'HIGH';
+      reasons.push(`Proxy IP concentration anomaly: ${(ipRatio * 100).toFixed(0)}% traffic from single IP`);
     } else if (zScore >= 2.0) {
       riskLevel = 'MEDIUM';
       reasons.push(`Elevated velocity: Z-score is ${zScore} (> 2.0 standard deviations)`);
     }
 
-    const isAnomaly = isVelocityAnomaly || isInstantAnomaly;
+    const isAnomaly = isVelocityAnomaly || isInstantAnomaly || isProxyConcentration;
 
     // Check if affiliate was previously paused
     const existing = await prisma.fraudRecord.findFirst({
