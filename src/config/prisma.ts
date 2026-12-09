@@ -13,6 +13,7 @@ function createInMemoryPrisma() {
   const referralRelations: any[] = [];
   const fraudRecords: any[] = [];
   const shortLinks: any[] = [];
+  const linkEditHistories: any[] = [];
   const webhookEndpoints: any[] = [];
 
   return {
@@ -365,8 +366,35 @@ function createInMemoryPrisma() {
         } else if (data.clicksCount !== undefined) {
           link.clicksCount = data.clicksCount;
         }
+        if (data.targetUrl !== undefined) {
+          link.targetUrl = data.targetUrl;
+        }
         Object.assign(link, { updatedAt: new Date() });
         return link;
+      },
+    },
+    linkEditHistory: {
+      async create({ data }: any) {
+        const entry = {
+          id: "leh-" + Math.random().toString(36).substring(2, 9),
+          shortLinkId: data.shortLinkId,
+          previousUrl: data.previousUrl,
+          newUrl: data.newUrl,
+          editedBy: data.editedBy.toLowerCase(),
+          editedAt: new Date(),
+        };
+        linkEditHistories.push(entry);
+        return entry;
+      },
+      async findMany({ where, orderBy }: any = {}) {
+        let res = [...linkEditHistories];
+        if (where?.shortLinkId) {
+          res = res.filter((h) => h.shortLinkId === where.shortLinkId);
+        }
+        if (orderBy?.editedAt === "desc") {
+          res.sort((a, b) => b.editedAt.getTime() - a.editedAt.getTime());
+        }
+        return res;
       },
     },
     webhookEndpoint: {

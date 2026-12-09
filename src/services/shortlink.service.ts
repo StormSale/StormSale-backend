@@ -8,6 +8,22 @@ export interface CreateShortLinkInput {
   affiliateWallet: string;
 }
 
+export class ShortLinkNotFoundError extends Error {
+  readonly statusCode = 404;
+  constructor(slug: string) {
+    super(`Short link '${slug}' not found`);
+    this.name = 'ShortLinkNotFoundError';
+  }
+}
+
+export class ShortLinkForbiddenError extends Error {
+  readonly statusCode = 403;
+  constructor() {
+    super('Only the affiliate owner can edit this short link');
+    this.name = 'ShortLinkForbiddenError';
+  }
+}
+
 export class ShortLinkService {
   async createShortLink(data: CreateShortLinkInput) {
     const slug = (data.slug && data.slug.trim().length > 0)
@@ -43,13 +59,11 @@ export class ShortLinkService {
       return null;
     }
 
-    // Increment clicks count in database
     await prisma.shortLink.update({
       where: { slug: link.slug },
       data: { clicksCount: { increment: 1 } }
     });
 
-    // Record click event
     if (ipHash) {
       await prisma.click.create({
         data: {
@@ -65,6 +79,51 @@ export class ShortLinkService {
       ...link,
       clicksCount: link.clicksCount + 1,
     };
+  }
+
+  async updateShortLinkTarget(slug: string, callerWallet: string, newTargetUrl: string) {
+    const normalizedSlug = slug.trim().toLowerCase();
+    const link = await prisma.shortLink.findUnique({
+      where: { slug: normalizedSlug },
+    });
+
+    if (!link) {
+      throw new ShortLinkNotFoundError(normalizedSlug);
+    }
+
+    if (link.affiliateWallet.toLowerCase() !== callerWallet.trim().toLowerCase()) {
+      throw new ShortLinkForbiddenError();
+    }
+
+    const previousUrl = link.targetUrl;
+    const updatedLink = await prisma.shortLink.update({
+      where: { slug: link.slug },
+      data: { targetUrl: newTargetUrl },
+    });
+
+    const historyEntry = await prisma.linkEditHistory.create({
+      data: {
+        shortLinkId: link.id,
+        previousUrl,
+        newUrl: newTargetUrl,
+        editedBy: callerWallet.trim().toLowerCase(),
+      },
+    });
+
+    return { link: updatedLink, historyEntry };
+  }
+
+  async getLinkEditHistory(slug: string) {
+    const link = await prisma.shortLink.findUnique({
+      where: { slug: slug.trim().toLowerCase() },
+    });
+    if (!link) {
+      return null;
+    }
+    return prisma.linkEditHistory.findMany({
+      where: { shortLinkId: link.id },
+      orderBy: { editedAt: 'desc' },
+    });
   }
 
   async getAffiliateLinks(affiliateWallet: string) {

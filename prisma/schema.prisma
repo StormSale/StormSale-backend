@@ -134,11 +134,24 @@ model ShortLink {
   campaignId      String
   campaign        Campaign @relation(fields: [campaignId], references: [id])
   affiliateWallet String
-  clicksCount     Int      @default(0)
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  clicksCount     Int               @default(0)
+  editHistory     LinkEditHistory[]
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
 
   @@index([affiliateWallet])
+}
+
+model LinkEditHistory {
+  id          String    @id @default(uuid())
+  shortLinkId String
+  shortLink   ShortLink @relation(fields: [shortLinkId], references: [id], onDelete: Cascade)
+  previousUrl String
+  newUrl      String
+  editedBy    String
+  editedAt    DateTime  @default(now())
+
+  @@index([shortLinkId])
 }
 
 model WebhookEndpoint {
