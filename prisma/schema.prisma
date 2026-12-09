@@ -45,6 +45,7 @@ model Organization {
   members      TeamMember[]
   campaigns    Campaign[]
   webhooks     WebhookEndpoint[]
+  apiKeys      ApiKey[]
 }
 
 model TeamMember {
@@ -152,6 +153,23 @@ model WebhookEndpoint {
   isActive       Boolean      @default(true)
   failureCount   Int          @default(0)
   totalDeliveries Int         @default(0)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([organizationId])
+}
+
+model ApiKey {
+  id             String       @id @default(uuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name           String
+  prefix         String
+  keyHash        String       @unique
+  scopes         String       // Comma-separated scopes e.g. conversions:write,webhooks:manage
+  expiresAt      DateTime?
+  revokedAt      DateTime?
+  lastUsedAt     DateTime?
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
 
