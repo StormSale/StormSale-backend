@@ -1,3 +1,4 @@
+import { ConversionLoggedEvent, CommissionPaidEvent } from '../parsers/sorobanEvent.parser';
 import { prisma } from '../config/prisma';
 
 export interface RegisterReferralInput {
@@ -152,5 +153,74 @@ export class ReferralService {
       }
     });
   }
-}
 
+  async applyConversionLoggedEvent(
+    event: ConversionLoggedEvent,
+    notifyWebhook?: (eventType: string, payload: Record<string, unknown>) => Promise<void>
+  ) {
+    const affiliate = event.affiliateAddress.toLowerCase();
+    const relation = await prisma.referralRelation.findUnique({
+      where: { childAddress: affiliate },
+    });
+
+    let updatedRelation = null;
+    if (relation) {
+      updatedRelation = await prisma.referralRelation.update({
+        where: { id: relation.id },
+        data: {
+          salesVolumeXlm: { increment: event.saleAmountXlm },
+          overrideEarnedXlm: { increment: event.overrideCommissionXlm },
+          salesCount: { increment: 1 },
+        },
+      });
+    }
+
+    const totalCommissionXlm = event.directCommissionXlm + event.overrideCommissionXlm;
+    const campaign = await prisma.campaign.findUnique({
+      where: { onChainId: event.onChainId },
+    });
+    let updatedCampaign = campaign;
+    if (campaign) {
+      updatedCampaign = await prisma.campaign.update({
+        where: { id: campaign.id },
+        data: {
+          budget: Math.max(0, campaign.budget - totalCommissionXlm),
+        },
+      });
+    }
+
+    if (notifyWebhook) {
+      await notifyWebhook('conversion_logged', {
+        txHash: event.txHash,
+        onChainId: event.onChainId,
+        affiliateAddress: affiliate,
+        saleAmountXlm: event.saleAmountXlm,
+        directCommissionXlm: event.directCommissionXlm,
+        overrideCommissionXlm: event.overrideCommissionXlm,
+      });
+    }
+
+    return { updatedRelation, updatedCampaign };
+  }
+
+  async applyCommissionPaidEvent(
+    event: CommissionPaidEvent,
+    notifyWebhook?: (eventType: string, payload: Record<string, unknown>) => Promise<void>
+  ) {
+    const affiliate = event.affiliateAddress.toLowerCase();
+    if (notifyWebhook) {
+      await notifyWebhook('commission_paid', {
+        txHash: event.txHash,
+        onChainId: event.onChainId,
+        affiliateAddress: affiliate,
+        payoutAmountXlm: event.payoutAmountXlm,
+      });
+    }
+    return {
+      onChainId: event.onChainId,
+      affiliateAddress: affiliate,
+      payoutAmountXlm: event.payoutAmountXlm,
+      txHash: event.txHash,
+    };
+  }
+}
