@@ -33,6 +33,27 @@ export class ReferralService {
       throw new Error("Sub-affiliate is already recruited by " + existing.recruiterAddress);
     }
 
+    // Traverse ancestor chain of recruiter to detect direct or indirect circular loops
+    const visited = new Set<string>([recruiter]);
+    let current = recruiter;
+    while (true) {
+      const parent = await prisma.referralRelation.findUnique({
+        where: { childAddress: current }
+      });
+      if (!parent) {
+        break;
+      }
+      const ancestor = parent.recruiterAddress.toLowerCase();
+      if (ancestor === child) {
+        throw new Error("Circular referral loop detected");
+      }
+      if (visited.has(ancestor)) {
+        break;
+      }
+      visited.add(ancestor);
+      current = ancestor;
+    }
+
     return prisma.referralRelation.create({
       data: {
         recruiterAddress: recruiter,
