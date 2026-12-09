@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { prisma } from '../config/prisma';
+import { hashClientIp } from '../utils/crypto';
 
 export interface CreateShortLinkInput {
   slug?: string;
@@ -33,7 +34,7 @@ export class ShortLinkService {
     });
   }
 
-  async resolveShortLink(slug: string, ipHash?: string, subId?: string) {
+  async resolveShortLink(slug: string, clientIp?: string, subId?: string) {
     const link = await prisma.shortLink.findUnique({
       where: { slug: slug.toLowerCase() },
       include: { campaign: true }
@@ -49,13 +50,14 @@ export class ShortLinkService {
       data: { clicksCount: { increment: 1 } }
     });
 
-    // Record click event
-    if (ipHash) {
+    // Record click event with daily-salted anonymized IP hash (never raw IP)
+    if (clientIp) {
+      const anonymizedIpHash = hashClientIp(clientIp);
       await prisma.click.create({
         data: {
           campaignId: link.campaignId,
           affiliateWallet: link.affiliateWallet,
-          ipHash,
+          ipHash: anonymizedIpHash,
           subId: subId || null,
         }
       });

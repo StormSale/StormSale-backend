@@ -29,10 +29,10 @@ export class ShortLinkController {
   async resolveShortLink(req: Request, res: Response) {
     try {
       const { slug } = req.params;
-      const ipHash = (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || '127.0.0.1';
+      const clientIp = (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || '127.0.0.1';
       const subId = req.query.subId as string | undefined;
 
-      const link = await shortLinkService.resolveShortLink(slug as string, ipHash, subId);
+      const link = await shortLinkService.resolveShortLink(slug as string, clientIp, subId);
 
       if (!link) {
         res.status(404).json({ error: 'Short link not found' });
