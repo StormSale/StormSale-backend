@@ -4,12 +4,35 @@ import { z } from 'zod';
 
 const referralService = new ReferralService();
 
-const registerReferralSchema = z.object({
+export const DEFAULT_OVERRIDE_RATE_PERCENT = 2.0;
+export const DEFAULT_DIRECT_COMMISSION_RATE_PERCENT = 8.0;
+export const MAX_OVERRIDE_RATE_PERCENT = 50;
+
+export const registerReferralSchema = z.object({
   recruiterAddress: z.string().regex(/^G[A-Z2-7]{55}$/, "Invalid Stellar recruiter address"),
   childAddress: z.string().regex(/^G[A-Z2-7]{55}$/, "Invalid Stellar sub-affiliate address"),
   tier: z.number().int().min(1).max(2).optional(),
-  overrideRatePercent: z.number().min(0).max(50).optional(),
-  directCommissionRatePercent: z.number().min(0).max(100).optional()
+  overrideRatePercent: z.number().min(0, "overrideRatePercent must be non-negative").max(MAX_OVERRIDE_RATE_PERCENT, "overrideRatePercent cannot exceed 50%").optional(),
+  directCommissionRatePercent: z.number().min(0, "directCommissionRatePercent must be non-negative").max(100, "directCommissionRatePercent cannot exceed 100%").optional()
+}).superRefine((data, ctx) => {
+  const effectiveOverride = data.overrideRatePercent ?? DEFAULT_OVERRIDE_RATE_PERCENT;
+  const effectiveDirect = data.directCommissionRatePercent ?? DEFAULT_DIRECT_COMMISSION_RATE_PERCENT;
+
+  if (effectiveOverride > effectiveDirect) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['overrideRatePercent'],
+      message: `overrideRatePercent (${effectiveOverride}) cannot exceed directCommissionRatePercent (${effectiveDirect})`
+    });
+  }
+
+  if (effectiveOverride + effectiveDirect > 100) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['overrideRatePercent'],
+      message: `Combined commission rate (${effectiveOverride + effectiveDirect}%) cannot exceed 100%`
+    });
+  }
 });
 
 const calculateSplitSchema = z.object({
@@ -32,12 +55,13 @@ export class ReferralController {
       const parsed = registerReferralSchema.parse(req.body);
       const relation = await referralService.registerReferral(parsed);
       res.status(201).json(relation);
-    } catch (error: any) {
+    } catch (error: unknown) {
       if (error instanceof z.ZodError) {
-        res.status(400).json({ error: (error as z.ZodError).issues });
+        res.status(400).json({ error: error.issues });
         return;
       }
-      res.status(400).json({ error: error.message });
+      const message = error instanceof Error ? error.message : 'Unexpected error';
+      res.status(400).json({ error: message });
     }
   }
 
@@ -46,8 +70,9 @@ export class ReferralController {
       const { recruiterAddress } = req.params;
       const tree = await referralService.getRecruiterTree(recruiterAddress as string);
       res.status(200).json(tree);
-    } catch (error: any) {
-      res.status(500).json({ error: error.message });
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Unexpected error';
+      res.status(500).json({ error: message });
     }
   }
 
@@ -56,12 +81,13 @@ export class ReferralController {
       const parsed = calculateSplitSchema.parse(req.body);
       const split = referralService.calculateCommissionSplit(parsed);
       res.status(200).json(split);
-    } catch (error: any) {
+    } catch (error: unknown) {
       if (error instanceof z.ZodError) {
-        res.status(400).json({ error: (error as z.ZodError).issues });
+        res.status(400).json({ error: error.issues });
         return;
       }
-      res.status(500).json({ error: error.message });
+      const message = error instanceof Error ? error.message : 'Unexpected error';
+      res.status(500).json({ error: message });
     }
   }
 
@@ -78,13 +104,13 @@ export class ReferralController {
         return;
       }
       res.status(200).json(updated);
-    } catch (error: any) {
+    } catch (error: unknown) {
       if (error instanceof z.ZodError) {
-        res.status(400).json({ error: (error as z.ZodError).issues });
+        res.status(400).json({ error: error.issues });
         return;
       }
-      res.status(500).json({ error: error.message });
+      const message = error instanceof Error ? error.message : 'Unexpected error';
+      res.status(500).json({ error: message });
     }
   }
 }
-
