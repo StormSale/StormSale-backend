@@ -1,3 +1,4 @@
+import { ParsedCampaignSorobanEvent } from '../parsers/sorobanEvent.parser';
 import { prisma } from '../config/prisma';
 
 export interface CreateCampaignInput {
@@ -64,5 +65,55 @@ export class CampaignService {
       orderBy: { createdAt: 'desc' },
       include: { advertiser: true, organization: true }
     });
+  }
+
+  async syncSorobanCampaignEvent(event: ParsedCampaignSorobanEvent) {
+    if (event.type === 'campaign_created') {
+      const wallet = event.advertiser.toLowerCase();
+      let user = await prisma.user.findUnique({ where: { walletAddress: wallet } });
+      if (!user) {
+        user = await prisma.user.create({
+          data: { walletAddress: wallet, role: 'ADVERTISER' },
+        });
+      }
+      return prisma.campaign.upsert({
+        where: { onChainId: event.onChainId },
+        update: {
+          budget: event.budgetXlm,
+          audience: event.audience,
+        },
+        create: {
+          title: event.title || `Campaign #${event.onChainId}`,
+          description: event.description || 'Synchronized from Soroban contract event',
+          tags: 'soroban,onchain',
+          onChainId: event.onChainId,
+          audience: event.audience,
+          budget: event.budgetXlm,
+          currency: 'XLM',
+          advertiserId: user.id,
+        },
+      });
+    }
+
+    if (event.type === 'campaign_funded') {
+      return prisma.campaign.update({
+        where: { onChainId: event.onChainId },
+        data: {
+          budget: { increment: event.amountXlm },
+        },
+      });
+    }
+
+    const campaign = await prisma.campaign.findUnique({
+      where: { onChainId: event.onChainId },
+    });
+    return {
+      campaignId: campaign?.id ?? null,
+      onChainId: event.onChainId,
+      operator: event.operator.toLowerCase(),
+      role: event.role,
+      active: event.active,
+      txHash: event.txHash,
+    };
   }
 }
