@@ -33,11 +33,28 @@ export class ReferralService {
       throw new Error("Sub-affiliate is already recruited by " + existing.recruiterAddress);
     }
 
+    // Enforce strict 2-tier referral depth limit (Master -> Tier 1 -> Tier 2; Tier 3 forbidden)
+    const recruiterRelation = await prisma.referralRelation.findUnique({
+      where: { childAddress: recruiter }
+    });
+
+    let resolvedTier = data.tier ?? 1;
+    if (recruiterRelation) {
+      if (recruiterRelation.tier >= 2) {
+        throw new Error("Maximum 2-tier referral depth reached");
+      }
+      resolvedTier = recruiterRelation.tier + 1;
+    }
+
+    if (resolvedTier > 2) {
+      throw new Error("Maximum 2-tier referral depth reached");
+    }
+
     return prisma.referralRelation.create({
       data: {
         recruiterAddress: recruiter,
         childAddress: child,
-        tier: data.tier ?? 1,
+        tier: resolvedTier,
         overrideRatePercent: data.overrideRatePercent ?? 2.0,
         directCommissionRatePercent: data.directCommissionRatePercent ?? 8.0,
         status: "active",
