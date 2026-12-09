@@ -1,3 +1,4 @@
+import { ParsedLifecycleSorobanEvent } from '../parsers/sorobanEvent.parser';
 import { prisma } from '../config/prisma';
 
 export interface CreateCampaignInput {
@@ -64,5 +65,40 @@ export class CampaignService {
       orderBy: { createdAt: 'desc' },
       include: { advertiser: true, organization: true }
     });
+  }
+
+  private readonly lifecycleState = new Map<string, { status: 'ACTIVE' | 'REFUNDED' | 'COMPLETED'; onChainTtlExpiresAt?: Date }>();
+
+  async handleLifecycleSorobanEvent(event: ParsedLifecycleSorobanEvent) {
+    if (event.type === 'escrow_refunded') {
+      const updated = await prisma.campaign.update({
+        where: { onChainId: event.onChainId },
+        data: { budget: 0 },
+      });
+      this.lifecycleState.set(event.onChainId, {
+        ...this.lifecycleState.get(event.onChainId),
+        status: 'REFUNDED',
+      });
+      return { campaign: updated, status: 'REFUNDED' as const, refundedXlm: event.refundedXlm };
+    }
+
+    const existing = this.lifecycleState.get(event.onChainId);
+    this.lifecycleState.set(event.onChainId, {
+      status: existing?.status ?? 'ACTIVE',
+      onChainTtlExpiresAt: event.expiresAt,
+    });
+    return {
+      onChainId: event.onChainId,
+      status: existing?.status ?? ('ACTIVE' as const),
+      onChainTtlExpiresAt: event.expiresAt,
+    };
+  }
+
+  isCampaignAcceptingRedirects(onChainId: string, currentBudget: number): boolean {
+    const state = this.lifecycleState.get(onChainId);
+    if (state?.status === 'REFUNDED' || state?.status === 'COMPLETED') {
+      return false;
+    }
+    return currentBudget > 0;
   }
 }
