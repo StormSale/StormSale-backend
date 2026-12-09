@@ -31,8 +31,9 @@ export class ShortLinkController {
       const { slug } = req.params;
       const ipHash = (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || '127.0.0.1';
       const subId = req.query.subId as string | undefined;
+      const userAgent = req.headers['user-agent'] as string | undefined;
 
-      const link = await shortLinkService.resolveShortLink(slug as string, ipHash, subId);
+      const link = await shortLinkService.resolveShortLink(slug as string, ipHash, subId, userAgent);
 
       if (!link) {
         res.status(404).json({ error: 'Short link not found' });

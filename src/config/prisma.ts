@@ -115,6 +115,7 @@ function createInMemoryPrisma() {
       async create({ data }: any) {
         const click = {
           id: "clk-" + Math.random().toString(36).substring(2, 9),
+          isBot: Boolean(data.isBot ?? false),
           ...data,
           createdAt: new Date(),
         };
@@ -128,6 +129,9 @@ function createInMemoryPrisma() {
         }
         if (where?.affiliateWallet) {
           res = res.filter((c) => c.affiliateWallet.toLowerCase() === where.affiliateWallet.toLowerCase());
+        }
+        if (where?.isBot !== undefined) {
+          res = res.filter((c) => Boolean(c.isBot) === Boolean(where.isBot));
         }
         return res;
       },

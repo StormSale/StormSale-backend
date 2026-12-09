@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { prisma } from '../config/prisma';
+import { isBotUserAgent } from '../utils/botDetector';
 
 export interface CreateShortLinkInput {
   slug?: string;
@@ -33,7 +34,7 @@ export class ShortLinkService {
     });
   }
 
-  async resolveShortLink(slug: string, ipHash?: string, subId?: string) {
+  async resolveShortLink(slug: string, ipHash?: string, subId?: string, userAgent?: string) {
     const link = await prisma.shortLink.findUnique({
       where: { slug: slug.toLowerCase() },
       include: { campaign: true }
@@ -43,13 +44,19 @@ export class ShortLinkService {
       return null;
     }
 
-    // Increment clicks count in database
-    await prisma.shortLink.update({
-      where: { slug: link.slug },
-      data: { clicksCount: { increment: 1 } }
-    });
+    const isBot = isBotUserAgent(userAgent);
 
-    // Record click event
+    // Exclude bot traffic from billable click counts while preserving redirect behavior
+    let clicksCount = link.clicksCount;
+    if (!isBot) {
+      await prisma.shortLink.update({
+        where: { slug: link.slug },
+        data: { clicksCount: { increment: 1 } }
+      });
+      clicksCount = link.clicksCount + 1;
+    }
+
+    // Record click event with bot classification for analytics filtering
     if (ipHash) {
       await prisma.click.create({
         data: {
@@ -57,14 +64,26 @@ export class ShortLinkService {
           affiliateWallet: link.affiliateWallet,
           ipHash,
           subId: subId || null,
+          isBot,
         }
       });
     }
 
     return {
       ...link,
-      clicksCount: link.clicksCount + 1,
+      clicksCount,
+      isBot,
     };
+  }
+
+  async getBillableClicks(campaignId: string, affiliateWallet?: string) {
+    return prisma.click.findMany({
+      where: {
+        campaignId,
+        ...(affiliateWallet ? { affiliateWallet: affiliateWallet.toLowerCase() } : {}),
+        isBot: false,
+      }
+    });
   }
 
   async getAffiliateLinks(affiliateWallet: string) {
