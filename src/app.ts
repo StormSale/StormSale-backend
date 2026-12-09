@@ -7,6 +7,7 @@ import referralRoutes from './routes/referral.routes';
 import fraudRoutes from './routes/fraud.routes';
 import shortLinkRoutes from './routes/shortlink.routes';
 import webhookRoutes from './routes/webhook.routes';
+import authRoutes from './routes/auth.routes';
 
 const app = express();
 
@@ -21,6 +22,7 @@ app.use('/api/referrals', referralRoutes);
 app.use('/api/fraud', fraudRoutes);
 app.use('/api/links', shortLinkRoutes);
 app.use('/api/webhooks', webhookRoutes);
+app.use('/api/auth', authRoutes);
 
 // Health check endpoint
 app.get('/health', (req, res) => {
