@@ -45,6 +45,7 @@ model Organization {
   members      TeamMember[]
   campaigns    Campaign[]
   webhooks     WebhookEndpoint[]
+  auditLogs    OrgAuditLog[]
 }
 
 model TeamMember {
@@ -156,4 +157,19 @@ model WebhookEndpoint {
   updatedAt      DateTime     @updatedAt
 
   @@index([organizationId])
+}
+
+model OrgAuditLog {
+  id           String       @id @default(uuid())
+  orgId        String
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  actorWallet  String
+  action       String       // MEMBER_ADDED | ROLE_UPDATED | MEMBER_REMOVED
+  targetWallet String
+  previousRole OrgRole?
+  newRole      OrgRole?
+  ipAddress    String?
+  timestamp    DateTime     @default(now())
+
+  @@index([orgId, timestamp])
 }
