@@ -148,7 +148,9 @@ model WebhookEndpoint {
   name           String
   url            String
   secret         String
-  events         String       // Comma separated event types
+  events            String        // Comma separated event types
+  filterCampaignIds String?       // Optional comma-separated campaign IDs
+  filterAudience    AudienceType? // Optional B2B or B2C audience filter
   isActive       Boolean      @default(true)
   failureCount   Int          @default(0)
   totalDeliveries Int         @default(0)
