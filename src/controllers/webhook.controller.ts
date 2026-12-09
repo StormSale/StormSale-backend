@@ -49,5 +49,14 @@ export class WebhookController {
       res.status(500).json({ error: error.message });
     }
   }
-}
 
+  async getOrganizationWebhookMetrics(req: Request, res: Response) {
+    try {
+      const { id } = req.params;
+      const metrics = await webhookService.getOrganizationWebhookMetrics(id as string);
+      res.status(200).json(metrics);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  }
+}
