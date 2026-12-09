@@ -152,8 +152,34 @@ model WebhookEndpoint {
   isActive       Boolean      @default(true)
   failureCount   Int          @default(0)
   totalDeliveries Int         @default(0)
+  deliveries      WebhookDelivery[]
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
 
   @@index([organizationId])
+}
+
+enum WebhookDeliveryStatus {
+  retrying
+  delivered
+  failed
+}
+
+model WebhookDelivery {
+  id           String                @id @default(uuid())
+  webhookId    String
+  webhook      WebhookEndpoint       @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+  event        String
+  payload      Json
+  attemptCount Int                   @default(0)
+  maxAttempts  Int                   @default(5)
+  status       WebhookDeliveryStatus @default(retrying)
+  httpStatus   Int?
+  lastError    String?
+  nextRetryAt  DateTime?
+  deliveredAt  DateTime?
+  createdAt    DateTime              @default(now())
+  updatedAt    DateTime              @updatedAt
+
+  @@index([webhookId, status, nextRetryAt])
 }
