@@ -1,4 +1,21 @@
+import { EventEmitter } from 'events';
 import { prisma } from '../config/prisma';
+
+export const CRITICAL_PAUSE_THRESHOLD = 2;
+export const CRITICAL_WINDOW_MS = 24 * 60 * 60 * 1000;
+export const AFFILIATE_FRAUD_PAUSED_EVENT = 'affiliate.fraud_paused';
+
+export interface AffiliateFraudPausedPayload {
+  event: typeof AFFILIATE_FRAUD_PAUSED_EVENT;
+  affiliateAddress: string;
+  campaignId: string;
+  criticalCount24h: number;
+  pausedAt: string;
+  reason: string;
+}
+
+export const fraudEventBus = new EventEmitter();
+
 
 export interface EvaluateFraudInput {
   campaignId: string;
@@ -48,15 +65,33 @@ export class FraudService {
 
     const isAnomaly = isVelocityAnomaly || isInstantAnomaly;
 
-    // Check if affiliate was previously paused
-    const existing = await prisma.fraudRecord.findFirst({
+    // Check prior records for affiliate to evaluate 24h CRITICAL count and existing pause state
+    const priorRecords = await prisma.fraudRecord.findMany({
       where: { affiliateAddress: affiliate },
       orderBy: { createdAt: 'desc' }
     });
 
-    const isPaused = existing?.isPaused || riskLevel === 'CRITICAL';
+    const latestExisting = priorRecords[0] || null;
+    const windowStartMs = Date.now() - CRITICAL_WINDOW_MS;
+    const priorCriticalCount24h = priorRecords.filter(
+      (r) => r.riskLevel === 'CRITICAL' && new Date(r.createdAt).getTime() >= windowStartMs
+    ).length;
 
-    return prisma.fraudRecord.create({
+    const totalCriticalCount24h = priorCriticalCount24h + (riskLevel === 'CRITICAL' ? 1 : 0);
+    const shouldAutoPause = totalCriticalCount24h >= CRITICAL_PAUSE_THRESHOLD;
+    const wasAlreadyPaused = Boolean(latestExisting?.isPaused);
+    const isPaused = wasAlreadyPaused || shouldAutoPause;
+
+    const reasonText = reasons.length > 0 ? reasons.join('; ') : 'Normal telemetry bounds';
+
+    if (shouldAutoPause && !wasAlreadyPaused) {
+      await prisma.fraudRecord.updateMany({
+        where: { affiliateAddress: affiliate },
+        data: { isPaused: true }
+      });
+    }
+
+    const created = await prisma.fraudRecord.create({
       data: {
         campaignId: input.campaignId,
         affiliateAddress: affiliate,
@@ -64,9 +99,30 @@ export class FraudService {
         velocityZScore: zScore,
         isAnomaly,
         isPaused,
-        reason: reasons.length > 0 ? reasons.join('; ') : 'Normal telemetry bounds',
+        reason: shouldAutoPause
+          ? `${reasonText}; Auto-paused after ${totalCriticalCount24h} CRITICAL evaluations in 24h`
+          : reasonText,
       }
     });
+
+    let emittedWebhookEvent: AffiliateFraudPausedPayload | null = null;
+    if (shouldAutoPause && !wasAlreadyPaused) {
+      emittedWebhookEvent = {
+        event: AFFILIATE_FRAUD_PAUSED_EVENT,
+        affiliateAddress: affiliate,
+        campaignId: input.campaignId,
+        criticalCount24h: totalCriticalCount24h,
+        pausedAt: new Date().toISOString(),
+        reason: created.reason || 'Consecutive CRITICAL fraud evaluations',
+      };
+      fraudEventBus.emit(AFFILIATE_FRAUD_PAUSED_EVENT, emittedWebhookEvent);
+    }
+
+    return {
+      ...created,
+      criticalCount24h: totalCriticalCount24h,
+      emittedEvent: emittedWebhookEvent ? AFFILIATE_FRAUD_PAUSED_EVENT : null,
+    };
   }
 
   async getAffiliateRiskProfile(affiliateAddress: string) {

@@ -43,6 +43,19 @@ export class ShortLinkService {
       return null;
     }
 
+    // Check if affiliate is paused due to fraud policy
+    const latestFraud = await prisma.fraudRecord.findFirst({
+      where: { affiliateAddress: link.affiliateWallet.toLowerCase() },
+      orderBy: { createdAt: 'desc' }
+    });
+    if (latestFraud?.isPaused) {
+      return {
+        ...link,
+        isPaused: true,
+        targetUrl: `/paused?affiliate=${encodeURIComponent(link.affiliateWallet)}&reason=fraud_review`,
+      };
+    }
+
     // Increment clicks count in database
     await prisma.shortLink.update({
       where: { slug: link.slug },
