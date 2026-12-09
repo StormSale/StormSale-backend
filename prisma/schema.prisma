@@ -91,6 +91,8 @@ model Click {
   affiliateWallet String   // The wallet address of the affiliate who shared the link
   ipHash          String   // Hashed IP for uniqueness tracking without storing PII
   subId           String?  // Optional sub-campaign / traffic source
+  countryCode     String?  // Resolved 2-letter ISO country code or UNKNOWN
+  deviceType      String?  // Resolved device class: MOBILE, TABLET, DESKTOP, or UNKNOWN
   createdAt       DateTime @default(now())
 }
 
