@@ -149,6 +149,7 @@ model WebhookEndpoint {
   url            String
   secret         String
   events         String       // Comma separated event types
+  customHeaders  Json?        // AES-256-GCM encrypted custom HTTP headers
   isActive       Boolean      @default(true)
   failureCount   Int          @default(0)
   totalDeliveries Int         @default(0)
