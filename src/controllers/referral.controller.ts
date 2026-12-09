@@ -20,6 +20,10 @@ const calculateSplitSchema = z.object({
   overrideRatePercent: z.number().min(0).max(50).optional()
 });
 
+const batchCalculateSplitSchema = z.object({
+  items: z.array(calculateSplitSchema).min(1, "At least one conversion item is required").max(5000, "Maximum 5000 items per batch")
+});
+
 const recordSaleSchema = z.object({
   childAddress: z.string().regex(/^G[A-Z2-7]{55}$/, "Invalid Stellar child address"),
   saleAmountXlm: z.number().positive(),
@@ -32,12 +36,13 @@ export class ReferralController {
       const parsed = registerReferralSchema.parse(req.body);
       const relation = await referralService.registerReferral(parsed);
       res.status(201).json(relation);
-    } catch (error: any) {
+    } catch (error: unknown) {
       if (error instanceof z.ZodError) {
-        res.status(400).json({ error: (error as z.ZodError).issues });
+        res.status(400).json({ error: error.issues });
         return;
       }
-      res.status(400).json({ error: error.message });
+      const message = error instanceof Error ? error.message : 'Unexpected error';
+      res.status(400).json({ error: message });
     }
   }
 
@@ -46,8 +51,9 @@ export class ReferralController {
       const { recruiterAddress } = req.params;
       const tree = await referralService.getRecruiterTree(recruiterAddress as string);
       res.status(200).json(tree);
-    } catch (error: any) {
-      res.status(500).json({ error: error.message });
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Unexpected error';
+      res.status(500).json({ error: message });
     }
   }
 
@@ -56,12 +62,28 @@ export class ReferralController {
       const parsed = calculateSplitSchema.parse(req.body);
       const split = referralService.calculateCommissionSplit(parsed);
       res.status(200).json(split);
-    } catch (error: any) {
+    } catch (error: unknown) {
       if (error instanceof z.ZodError) {
-        res.status(400).json({ error: (error as z.ZodError).issues });
+        res.status(400).json({ error: error.issues });
         return;
       }
-      res.status(500).json({ error: error.message });
+      const message = error instanceof Error ? error.message : 'Unexpected error';
+      res.status(500).json({ error: message });
+    }
+  }
+
+  async calculateBatchCommissionSplit(req: Request, res: Response) {
+    try {
+      const parsed = batchCalculateSplitSchema.parse(req.body);
+      const batchResult = referralService.calculateBatchCommissionSplit(parsed.items);
+      res.status(200).json(batchResult);
+    } catch (error: unknown) {
+      if (error instanceof z.ZodError) {
+        res.status(400).json({ error: error.issues });
+        return;
+      }
+      const message = error instanceof Error ? error.message : 'Unexpected error';
+      res.status(500).json({ error: message });
     }
   }
 
@@ -78,13 +100,13 @@ export class ReferralController {
         return;
       }
       res.status(200).json(updated);
-    } catch (error: any) {
+    } catch (error: unknown) {
       if (error instanceof z.ZodError) {
-        res.status(400).json({ error: (error as z.ZodError).issues });
+        res.status(400).json({ error: error.issues });
         return;
       }
-      res.status(500).json({ error: error.message });
+      const message = error instanceof Error ? error.message : 'Unexpected error';
+      res.status(500).json({ error: message });
     }
   }
 }
-
