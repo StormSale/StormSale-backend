@@ -1,5 +1,6 @@
-version: '3.8'
-
+# Local / single-host stack: API + PostgreSQL.
+# Required variables (put them in .env next to this file):
+#   POSTGRES_PASSWORD, JWT_SECRET, IP_HASH_SALT, CORS_ORIGIN, STORMSALE_CONTRACT_ID
 services:
   api:
     build:
@@ -8,22 +9,22 @@ services:
     container_name: stormsale-backend-api
     restart: unless-stopped
     ports:
-      - "${PORT:-3000}:3000"
+      - "127.0.0.1:${PORT:-3000}:3000"
     environment:
-      - NODE_ENV=production
-      - PORT=3000
-      - DATABASE_URL=postgresql://${POSTGRES_USER:-stormsale}:${POSTGRES_PASSWORD:-stormsale_secure_pass}@db:5432/${POSTGRES_DB:-stormsale_db}?schema=public
-      - REDIS_URL=redis://redis:6379
-      - STELLAR_NETWORK=${STELLAR_NETWORK:-testnet}
-      - HORIZON_URL=${HORIZON_URL:-https://horizon-testnet.stellar.org}
-      - SOROBAN_RPC_URL=${SOROBAN_RPC_URL:-https://soroban-testnet.stellar.org}
+      NODE_ENV: production
+      PORT: "3000"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-stormsale}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-stormsale_db}?schema=public
+      CORS_ORIGIN: ${CORS_ORIGIN:?set CORS_ORIGIN to your frontend origin(s)}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET (32+ chars)}
+      IP_HASH_SALT: ${IP_HASH_SALT:?set IP_HASH_SALT (16+ chars)}
+      ADMIN_ADDRESSES: ${ADMIN_ADDRESSES:-}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      STELLAR_NETWORK: ${STELLAR_NETWORK:-TESTNET}
+      SOROBAN_RPC_URL: ${SOROBAN_RPC_URL:-https://soroban-testnet.stellar.org}
+      STORMSALE_CONTRACT_ID: ${STORMSALE_CONTRACT_ID:?set STORMSALE_CONTRACT_ID}
     depends_on:
       db:
         condition: service_healthy
-      redis:
-        condition: service_healthy
-    networks:
-      - stormsale-network
 
   db:
     image: postgres:16-alpine
@@ -31,44 +32,18 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-stormsale}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-stormsale_secure_pass}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB:-stormsale_db}
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    # Only reachable from this machine, never from the network.
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-stormsale} -d ${POSTGRES_DB:-stormsale_db}"]
       interval: 10s
       timeout: 5s
       retries: 5
-    networks:
-      - stormsale-network
-
-  redis:
-    image: redis:7-alpine
-    container_name: stormsale-redis
-    restart: unless-stopped
-    command: redis-server --appendonly yes
-    volumes:
-      - redis_data:/data
-    ports:
-      - "6379:6379"
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-    networks:
-      - stormsale-network
 
 volumes:
   postgres_data:
-    driver: local
-  redis_data:
-    driver: local
-
-networks:
-  stormsale-network:
-    driver: bridge
-

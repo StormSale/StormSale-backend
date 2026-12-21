@@ -1,26 +1,39 @@
 {
   "name": "stormsale-backend",
   "version": "1.0.0",
-  "main": "index.js",
+  "main": "dist/index.js",
   "scripts": {
-    "dev": "nodemon src/index.ts",
-    "build": "prisma generate && tsc",
+    "dev": "tsx watch src/index.ts",
+    "build": "prisma generate && node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json",
     "start": "node dist/index.js",
+    "start:prod": "prisma migrate deploy && node dist/index.js",
+    "typecheck": "tsc -p tsconfig.test.json",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
-    "test": "ts-node src/test.ts && ts-node src/tests/api.integration.test.ts",
+    "test": "tsx --test --test-concurrency=1 \"src/**/*.test.ts\"",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate deploy"
   },
-  "keywords": ["stellar", "soroban", "affiliate", "privacy", "web3"],
+  "keywords": [
+    "stellar",
+    "soroban",
+    "affiliate",
+    "privacy",
+    "web3"
+  ],
   "author": "Jibril Raji Qasim (AJDEV)",
   "license": "MIT",
   "description": "High-performance backend service for the StormSale decentralized affiliate protocol on Stellar",
   "dependencies": {
     "@prisma/client": "^6.19.3",
+    "@stellar/stellar-sdk": "^17.5.0",
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
+    "express-rate-limit": "^8.7.6",
+    "helmet": "^9.0.0",
+    "jose": "^6.3.1",
+    "prisma": "^6.19.3",
     "zod": "^4.4.3"
   },
   "devDependencies": {
@@ -29,13 +42,21 @@
     "@types/eslint__js": "^8.42.3",
     "@types/express": "^5.0.6",
     "@types/node": "^25.8.0",
+    "embedded-postgres": "16.16.0-beta.19",
     "eslint": "^10.4.0",
     "globals": "^17.6.0",
-    "nodemon": "^3.1.14",
-    "prisma": "^6.19.3",
-    "sqlite3": "^6.0.1",
-    "ts-node": "^10.9.2",
+    "tsx": "^4.23.16",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.59.3"
+  },
+  "allowScripts": {
+    "@prisma/client@6.19.3": true,
+    "@prisma/engines@6.19.3": true,
+    "esbuild@0.28.2": true,
+    "prisma@6.19.3": true,
+    "@embedded-postgres/linux-x64@16.16.0-beta.19": true
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

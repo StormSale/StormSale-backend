@@ -63,34 +63,39 @@ model TeamMember {
 }
 
 model Campaign {
-  id             String          @id @default(uuid())
+  id             String        @id @default(uuid())
   title          String
   description    String
-  tags           String          // Comma separated tags
-  onChainId      String          @unique // The ID in the Smart Contract
-  audience       AudienceType    @default(B2C)
-  budget         Float           @default(0.0)
-  currency       String          @default("XLM")
-  commissionRate Float           @default(10.0)
-  clearingPeriod Int             @default(86400) // Clearing escrow duration in seconds
+  tags           String        @default("") // Comma separated tags
+  onChainId      String        @unique // Soroban campaign id (u32 as decimal string); chain is the source of truth
+  txHash         String? // create_campaign transaction hash
+  productUrl     String?
+  brand          String?
+  audience       AudienceType  @default(B2C)
+  // Deprecated display mirrors of on-chain terms. Never used for money math:
+  // read budget / commission / clearing period from the contract instead.
+  budget         Float         @default(0.0)
+  currency       String        @default("XLM")
+  commissionRate Float         @default(10.0)
+  clearingPeriod Int           @default(86400)
   advertiserId   String
-  advertiser     User            @relation(fields: [advertiserId], references: [id])
+  advertiser     User          @relation(fields: [advertiserId], references: [id])
   organizationId String?
-  organization   Organization?   @relation(fields: [organizationId], references: [id])
+  organization   Organization? @relation(fields: [organizationId], references: [id])
   clicks         Click[]
   shortLinks     ShortLink[]
   fraudRecords   FraudRecord[]
-  createdAt      DateTime        @default(now())
-  updatedAt      DateTime        @updatedAt
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
 }
 
 model Click {
   id              String   @id @default(uuid())
   campaignId      String
   campaign        Campaign @relation(fields: [campaignId], references: [id])
-  affiliateWallet String   // The wallet address of the affiliate who shared the link
-  ipHash          String   // Hashed IP for uniqueness tracking without storing PII
-  subId           String?  // Optional sub-campaign / traffic source
+  affiliateWallet String // The wallet address of the affiliate who shared the link
+  ipHash          String // Hashed IP for uniqueness tracking without storing PII
+  subId           String? // Optional sub-campaign / traffic source
   createdAt       DateTime @default(now())
 }
 
@@ -142,18 +147,50 @@ model ShortLink {
 }
 
 model WebhookEndpoint {
-  id             String       @id @default(uuid())
-  organizationId String
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  name           String
-  url            String
-  secret         String
-  events         String       // Comma separated event types
-  isActive       Boolean      @default(true)
-  failureCount   Int          @default(0)
-  totalDeliveries Int         @default(0)
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
+  id              String        @id @default(uuid())
+  organizationId  String?
+  organization    Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  ownerAddress    String? // Wallet that registered the endpoint (authenticated caller)
+  name            String
+  description     String?
+  url             String
+  secret          String // HMAC signing key; never returned by the API
+  events          String // Comma separated event types
+  isActive        Boolean       @default(true)
+  failureCount    Int           @default(0)
+  totalDeliveries Int           @default(0)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  deliveries WebhookDelivery[]
 
   @@index([organizationId])
+  @@index([ownerAddress])
+}
+
+model WebhookDelivery {
+  id         String          @id @default(uuid())
+  webhookId  String
+  webhook    WebhookEndpoint @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+  deliveryId String?
+  event      String
+  isTest     Boolean         @default(false)
+  httpStatus Int             @default(0) // 0 = destination never answered
+  durationMs Int             @default(0)
+  attempts   Json // [{attemptNumber, timestamp, httpStatusCode, statusText, durationMs, responseBody, error}]
+  createdAt  DateTime        @default(now())
+
+  @@index([webhookId])
+}
+
+// One-time wallet login challenges (signed with the wallet key, SEP-53 style).
+model AuthChallenge {
+  nonce      String    @id
+  address    String
+  message    String
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([address])
 }
