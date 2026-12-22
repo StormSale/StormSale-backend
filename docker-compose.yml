@@ -1,6 +1,6 @@
 # Local / single-host stack: API + PostgreSQL.
 # Required variables (put them in .env next to this file):
-#   POSTGRES_PASSWORD, JWT_SECRET, IP_HASH_SALT, CORS_ORIGIN, STORMSALE_CONTRACT_ID
+#   POSTGRES_PASSWORD, JWT_SECRET, IP_HASH_SALT, CORS_ORIGIN, STORMSALE_CONTRACT_ID, WEBAUTHN_RP_ID
 services:
   api:
     build:
@@ -17,6 +17,8 @@ services:
       CORS_ORIGIN: ${CORS_ORIGIN:?set CORS_ORIGIN to your frontend origin(s)}
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET (32+ chars)}
       IP_HASH_SALT: ${IP_HASH_SALT:?set IP_HASH_SALT (16+ chars)}
+      WEBAUTHN_RP_ID: ${WEBAUTHN_RP_ID:?set WEBAUTHN_RP_ID to the frontend domain (e.g. stormsale.app)}
+      WEBAUTHN_ORIGINS: ${WEBAUTHN_ORIGINS:-}
       ADMIN_ADDRESSES: ${ADMIN_ADDRESSES:-}
       TRUST_PROXY: ${TRUST_PROXY:-false}
       STELLAR_NETWORK: ${STELLAR_NETWORK:-TESTNET}

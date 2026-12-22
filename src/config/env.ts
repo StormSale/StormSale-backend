@@ -43,6 +43,10 @@ const rawSchema = z.object({
     .default('false')
     .transform((value) => value === 'true'),
   WEBHOOK_RETRY_BASE_MS: z.coerce.number().int().nonnegative().default(500),
+  WEBAUTHN_RP_ID: z.string().trim().optional(),
+  WEBAUTHN_RP_NAME: z.string().trim().default('StormSale Protocol'),
+  WEBAUTHN_ORIGINS: z.string().optional(),
+  ADMIN_ROLE_CACHE_SECONDS: z.coerce.number().int().nonnegative().default(60),
 });
 
 export interface AppConfig {
@@ -63,6 +67,15 @@ export interface AppConfig {
     jwtTtlSeconds: number;
     adminAddresses: Set<string>;
     challengeTtlSeconds: number;
+    /** How long an on-chain Admin role lookup is trusted before re-checking. */
+    adminRoleCacheSeconds: number;
+  };
+  webauthn: {
+    /** Relying-party id: the frontend's registrable domain (e.g. stormsale.app). */
+    rpId: string;
+    rpName: string;
+    /** Exact origins a passkey ceremony may come from (e.g. https://stormsale.app). */
+    origins: string[];
   };
   ipHashSalt: string;
   webhooks: {
@@ -71,6 +84,14 @@ export interface AppConfig {
     maxAttempts: number;
     timeoutMs: number;
   };
+}
+
+function hostnameOf(origin: string): string {
+  try {
+    return new URL(origin).hostname;
+  } catch {
+    return '';
+  }
 }
 
 function parseTrustProxy(value: string): boolean | number | string {
@@ -113,6 +134,35 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     }
   }
 
+  const webauthnOrigins = csv(raw.WEBAUTHN_ORIGINS ?? raw.CORS_ORIGIN);
+  const defaultOrigins = isProduction ? [] : ['http://localhost:5173'];
+  const origins = webauthnOrigins.length > 0 ? webauthnOrigins : defaultOrigins;
+  for (const origin of origins) {
+    let parsed: URL;
+    try {
+      parsed = new URL(origin);
+    } catch {
+      problems.push(`WEBAUTHN_ORIGINS contains an invalid origin: ${origin}`);
+      continue;
+    }
+    if (parsed.origin !== origin) {
+      problems.push(`WEBAUTHN_ORIGINS entries must be bare origins (no path or trailing slash): ${origin}`);
+    }
+    if (isProduction && parsed.protocol !== 'https:') {
+      problems.push(`WEBAUTHN_ORIGINS must use https in production: ${origin}`);
+    }
+  }
+  const rpId = raw.WEBAUTHN_RP_ID || (origins[0] ? hostnameOf(origins[0]) : '');
+  if (isProduction && !raw.WEBAUTHN_RP_ID) {
+    problems.push('WEBAUTHN_RP_ID is required in production (the frontend domain passkeys are bound to)');
+  }
+  for (const origin of origins) {
+    const host = hostnameOf(origin);
+    if (host && rpId && host !== rpId && !host.endsWith(`.${rpId}`)) {
+      problems.push(`WEBAUTHN_RP_ID (${rpId}) must equal or be a parent domain of ${origin}`);
+    }
+  }
+
   const rpcUrl =
     raw.SOROBAN_RPC_URL ??
     (raw.STELLAR_NETWORK === 'TESTNET' ? 'https://soroban-testnet.stellar.org' : null);
@@ -146,7 +196,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       jwtTtlSeconds: raw.JWT_TTL_SECONDS,
       adminAddresses: new Set(adminAddresses),
       challengeTtlSeconds: 5 * 60,
+      adminRoleCacheSeconds: raw.ADMIN_ROLE_CACHE_SECONDS,
     },
+    webauthn: { rpId, rpName: raw.WEBAUTHN_RP_NAME, origins },
     ipHashSalt,
     webhooks: {
       allowPrivateTargets: raw.WEBHOOK_ALLOW_PRIVATE_TARGETS,

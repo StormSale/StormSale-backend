@@ -184,13 +184,49 @@ model WebhookDelivery {
 }
 
 // One-time wallet login challenges (signed with the wallet key, SEP-53 style).
+/// One-time WebAuthn challenge (passkey sign-in or passkey enrollment).
 model AuthChallenge {
-  nonce      String    @id
-  address    String
-  message    String
+  challenge  String    @id // base64url, exactly as it appears in clientDataJSON
+  purpose    String // "register" | "login"
+  address    String? // set for "register": the Stellar account being enrolled
+  userHandle String? // WebAuthn user.id (base64url) offered at registration
   expiresAt  DateTime
   consumedAt DateTime?
   createdAt  DateTime  @default(now())
 
+  @@index([expiresAt])
+}
+
+/// A device passkey that may sign in as a Stellar account.
+/// Enrolled only with proof of ownership of that account (see auth module).
+model PasskeyCredential {
+  id           String    @id // WebAuthn credential id (base64url)
+  address      String // Stellar account (G...) this passkey signs in as
+  publicKey    Bytes // COSE public key
+  counter      BigInt    @default(0)
+  transports   String    @default("") // comma-separated
+  deviceType   String    @default("singleDevice")
+  backedUp     Boolean   @default(false)
+  userHandle   String
+  label        String?
+  createdAt    DateTime  @default(now())
+  lastUsedAt   DateTime?
+  revokedAt    DateTime?
+
   @@index([address])
+}
+
+/// Append-only record of platform-admin actions (server-side, not browser storage).
+model AdminAuditLog {
+  id        String   @id @default(uuid())
+  actor     String // admin Stellar account
+  action    String // e.g. CONTRACT_PAUSE, ROLE_GRANT, AFFILIATE_PAUSE
+  target    String? // address, campaign id, ...
+  reason    String?
+  txHash    String? // on-chain transaction, when the action was a contract call
+  metadata  String? // JSON
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([actor])
 }

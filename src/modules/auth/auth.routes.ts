@@ -1,89 +1,113 @@
-import crypto from 'crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import type { AppContext } from '../../core/context';
-import { unauthorized } from '../../core/errors';
-import { issueSessionToken, requireAuth } from '../../core/middleware/auth';
+import { notFound } from '../../core/errors';
+import { issueSessionToken, requireAuth, resolveIsAdmin } from '../../core/middleware/auth';
+import { param } from '../../core/http';
 import { accountAddressSchema } from '../../stellar/address';
 import { ChainUnavailableError } from '../../stellar/chain';
-import { verifySep53Signature } from '../../stellar/signature';
+import { PasskeyService } from './passkey.service';
 
 /**
- * Wallet sign-in (challenge / response):
- *   1. POST /api/auth/challenge { address }            -> { nonce, message, expiresAt }
- *   2. wallet signs `message` with SEP-53 (Freighter signMessage, or keypair.sign(sep53Digest(message)))
- *   3. POST /api/auth/verify { address, nonce, signature } -> { token, expiresAt, address, isAdmin }
- *   4. send `Authorization: Bearer <token>` on protected requests.
- * Each nonce is single-use and expires after 5 minutes.
+ * Passkey sign-in. See passkey.service.ts for the full flow.
+ *
+ *   POST   /api/auth/passkey/register/options   { address, userName? }
+ *   POST   /api/auth/passkey/register/verify    { address, response, ownershipSignature, label? }
+ *   POST   /api/auth/passkey/login/options      { address? }
+ *   POST   /api/auth/passkey/login/verify       { response }
+ *   GET    /api/auth/me
+ *   GET    /api/auth/passkeys                   (your linked devices)
+ *   DELETE /api/auth/passkeys/:id               (revoke a device; ends its sessions)
+ *
+ * Verify endpoints return { token, tokenType, expiresAt, address, isAdmin, credentialId }.
+ * Send `Authorization: Bearer <token>` on protected requests.
  */
 
-const challengeSchema = z.object({ address: accountAddressSchema });
-const verifySchema = z.object({
-  address: accountAddressSchema,
-  nonce: z.string().regex(/^[0-9a-f]{32}$/, 'Invalid nonce'),
-  signature: z.string().min(64).max(200),
+// The browser's PublicKeyCredential JSON is validated cryptographically by
+// @simplewebauthn/server; here we only bound its shape and size.
+const b64url = z.string().regex(/^[A-Za-z0-9_-]*={0,2}$/).max(16_384);
+const registrationResponseSchema = z.object({
+  id: b64url.min(1),
+  rawId: b64url.min(1),
+  type: z.literal('public-key'),
+  response: z.object({
+    clientDataJSON: b64url.min(1),
+    attestationObject: b64url.min(1),
+    transports: z.array(z.string().max(32)).max(10).optional(),
+    authenticatorData: b64url.optional(),
+    publicKey: b64url.optional(),
+    publicKeyAlgorithm: z.number().optional(),
+  }),
+  authenticatorAttachment: z.enum(['platform', 'cross-platform']).optional(),
+  clientExtensionResults: z.record(z.string(), z.unknown()).default({}),
+});
+const authenticationResponseSchema = z.object({
+  id: b64url.min(1),
+  rawId: b64url.min(1),
+  type: z.literal('public-key'),
+  response: z.object({
+    clientDataJSON: b64url.min(1),
+    authenticatorData: b64url.min(1),
+    signature: b64url.min(1),
+    userHandle: b64url.optional(),
+  }),
+  authenticatorAttachment: z.enum(['platform', 'cross-platform']).optional(),
+  clientExtensionResults: z.record(z.string(), z.unknown()).default({}),
 });
 
-export function buildChallengeMessage(address: string, nonce: string, issuedAt: Date, expiresAt: Date) {
-  return [
-    'StormSale wants you to sign in with your Stellar account:',
-    address,
-    '',
-    'This request will not trigger a transaction or cost any fees.',
-    '',
-    `Nonce: ${nonce}`,
-    `Issued At: ${issuedAt.toISOString()}`,
-    `Expiration Time: ${expiresAt.toISOString()}`,
-  ].join('\n');
-}
+const registerOptionsSchema = z.object({
+  address: accountAddressSchema,
+  userName: z.string().trim().max(64).optional(),
+});
+const registerVerifySchema = z.object({
+  address: accountAddressSchema,
+  response: registrationResponseSchema,
+  ownershipSignature: z.string().min(64).max(200),
+  label: z.string().trim().max(64).optional(),
+});
+const loginOptionsSchema = z.object({ address: accountAddressSchema.optional() }).default({});
+const loginVerifySchema = z.object({ response: authenticationResponseSchema });
 
 export function authRoutes(ctx: AppContext): Router {
   const router = Router();
-  const { db, config } = ctx;
+  const passkeys = new PasskeyService(ctx);
 
-  router.post('/challenge', async (req, res) => {
-    const { address } = challengeSchema.parse(req.body);
-    const nonce = crypto.randomBytes(16).toString('hex');
-    const issuedAt = new Date();
-    const expiresAt = new Date(issuedAt.getTime() + config.auth.challengeTtlSeconds * 1000);
-    const message = buildChallengeMessage(address, nonce, issuedAt, expiresAt);
-
-    await db.authChallenge.create({ data: { nonce, address, message, expiresAt } });
-    // Opportunistic cleanup of stale challenges.
-    await db.authChallenge.deleteMany({ where: { expiresAt: { lt: new Date(Date.now() - 60 * 60 * 1000) } } });
-
-    res.status(201).json({ nonce, message, expiresAt: expiresAt.toISOString() });
-  });
-
-  router.post('/verify', async (req, res) => {
-    const { address, nonce, signature } = verifySchema.parse(req.body);
-    const challenge = await db.authChallenge.findUnique({ where: { nonce } });
-    if (!challenge || challenge.address !== address || challenge.consumedAt || challenge.expiresAt < new Date()) {
-      throw unauthorized('Challenge is invalid, expired or already used');
-    }
-    if (!verifySep53Signature(address, challenge.message, signature)) {
-      throw unauthorized('Signature does not match the challenge for this address');
-    }
-    // Consume atomically so a nonce can never be redeemed twice, even concurrently.
-    const consumed = await db.authChallenge.updateMany({
-      where: { nonce, consumedAt: null },
-      data: { consumedAt: new Date() },
-    });
-    if (consumed.count !== 1) throw unauthorized('Challenge already used');
-
-    await db.user.upsert({ where: { walletAddress: address }, create: { walletAddress: address }, update: {} });
-    const { token, expiresAt } = await issueSessionToken(config, address);
-    res.json({
+  const session = async (address: string, credentialId: string) => {
+    const { token, expiresAt } = await issueSessionToken(ctx.config, address, credentialId);
+    return {
       token,
       tokenType: 'Bearer',
       expiresAt: expiresAt.toISOString(),
       address,
-      isAdmin: config.auth.adminAddresses.has(address),
-    });
+      credentialId,
+      isAdmin: await resolveIsAdmin(ctx, address),
+    };
+  };
+
+  router.post('/passkey/register/options', async (req, res) => {
+    const { address, userName } = registerOptionsSchema.parse(req.body);
+    res.status(201).json(await passkeys.registrationOptions(address, userName));
+  });
+
+  router.post('/passkey/register/verify', async (req, res) => {
+    const input = registerVerifySchema.parse(req.body);
+    const credential = await passkeys.verifyRegistration(input);
+    res.status(201).json(await session(credential.address, credential.id));
+  });
+
+  router.post('/passkey/login/options', async (req, res) => {
+    const { address } = loginOptionsSchema.parse(req.body ?? {});
+    res.status(201).json(await passkeys.authenticationOptions(address));
+  });
+
+  router.post('/passkey/login/verify', async (req, res) => {
+    const { response } = loginVerifySchema.parse(req.body);
+    const credential = await passkeys.verifyAuthentication(response);
+    res.json(await session(credential.address, credential.id));
   });
 
   router.get('/me', requireAuth, async (req, res) => {
-    const address = req.auth!.address;
+    const { address, isAdmin, credentialId } = req.auth!;
     let onChainRole: string | null = null;
     if (ctx.chain.configured) {
       try {
@@ -92,7 +116,35 @@ export function authRoutes(ctx: AppContext): Router {
         if (!(err instanceof ChainUnavailableError)) throw err;
       }
     }
-    res.json({ address, isAdmin: req.auth!.isAdmin, onChainRole });
+    res.json({ address, isAdmin, onChainRole, credentialId });
+  });
+
+  router.get('/passkeys', requireAuth, async (req, res) => {
+    const rows = await ctx.db.passkeyCredential.findMany({
+      where: { address: req.auth!.address, revokedAt: null },
+      orderBy: { createdAt: 'asc' },
+    });
+    res.json(
+      rows.map((row) => ({
+        id: row.id,
+        label: row.label,
+        deviceType: row.deviceType,
+        backedUp: row.backedUp,
+        createdAt: row.createdAt,
+        lastUsedAt: row.lastUsedAt,
+        current: row.id === req.auth!.credentialId,
+      })),
+    );
+  });
+
+  router.delete('/passkeys/:id', requireAuth, async (req, res) => {
+    const id = param(b64url.min(1), req.params.id, 'id');
+    const revoked = await ctx.db.passkeyCredential.updateMany({
+      where: { id, address: req.auth!.address, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    if (revoked.count !== 1) throw notFound('Passkey not found');
+    res.status(204).end();
   });
 
   return router;

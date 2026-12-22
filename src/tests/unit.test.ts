@@ -117,11 +117,22 @@ describe('risk score', () => {
 describe('configuration', () => {
   it('refuses to start production without security settings', () => {
     assert.throws(() => loadConfig({ NODE_ENV: 'production', DATABASE_URL: 'postgresql://x' }), (err: Error) => {
-      for (const name of ['CORS_ORIGIN', 'JWT_SECRET', 'IP_HASH_SALT', 'STORMSALE_CONTRACT_ID']) {
+      for (const name of ['CORS_ORIGIN', 'JWT_SECRET', 'IP_HASH_SALT', 'STORMSALE_CONTRACT_ID', 'WEBAUTHN_RP_ID']) {
         assert.match(err.message, new RegExp(name));
       }
       return true;
     });
+  });
+  it('validates passkey relying-party settings', () => {
+    const base = { NODE_ENV: 'development', DATABASE_URL: 'postgresql://x' };
+    assert.throws(
+      () => loadConfig({ ...base, WEBAUTHN_ORIGINS: 'https://app.example.com', WEBAUTHN_RP_ID: 'other.com' }),
+      /parent domain/,
+    );
+    assert.throws(() => loadConfig({ ...base, WEBAUTHN_ORIGINS: 'https://app.example.com/' }), /bare origins/);
+    const dev = loadConfig(base);
+    assert.equal(dev.webauthn.rpId, 'localhost');
+    assert.deepEqual(dev.webauthn.origins, ['http://localhost:5173']);
   });
   it('rejects a wildcard CORS origin and requires DATABASE_URL', () => {
     assert.throws(() => loadConfig({ NODE_ENV: 'development', DATABASE_URL: 'postgresql://x', CORS_ORIGIN: '*' }), /CORS_ORIGIN/);
@@ -136,8 +147,11 @@ describe('configuration', () => {
       IP_HASH_SALT: 'y'.repeat(16),
       STORMSALE_CONTRACT_ID: C,
       STELLAR_NETWORK: 'testnet',
+      WEBAUTHN_RP_ID: 'example.com',
     });
     assert.deepEqual(config.corsOrigins, ['https://app.example.com', 'https://staging.example.com']);
+    assert.deepEqual(config.webauthn.origins, ['https://app.example.com', 'https://staging.example.com']);
+    assert.equal(config.webauthn.rpId, 'example.com');
     assert.equal(config.stellar.rpcUrl, 'https://soroban-testnet.stellar.org');
   });
 });

@@ -34,6 +34,7 @@ export interface ChainReader {
   readonly configured: boolean;
   getCampaign(campaignId: number): Promise<OnChainCampaign | null>;
   getRole(address: string): Promise<OnChainRole | null>;
+  isPaused(): Promise<boolean>;
 }
 
 export class ChainUnavailableError extends Error {}
@@ -47,6 +48,9 @@ export const unconfiguredChainReader: ChainReader = {
     throw new ChainUnavailableError('STORMSALE_CONTRACT_ID is not configured');
   },
   async getRole() {
+    throw new ChainUnavailableError('STORMSALE_CONTRACT_ID is not configured');
+  },
+  async isPaused() {
     throw new ChainUnavailableError('STORMSALE_CONTRACT_ID is not configured');
   },
 };
@@ -113,6 +117,47 @@ export class SorobanChainReader implements ChainReader {
     // A unit enum variant decodes as ["Advertiser"] (ScVec of one Symbol).
     const value = Array.isArray(res.value) ? res.value[0] : res.value;
     return typeof value === 'string' ? (value as OnChainRole) : null;
+  }
+
+  async isPaused(): Promise<boolean> {
+    const res = await this.simulate('is_paused');
+    if (!res.ok) throw new ChainUnavailableError(`is_paused simulation failed: ${res.error}`);
+    return Boolean(res.value);
+  }
+}
+
+/**
+ * Answers "does this account hold the contract's Admin role?" with a short
+ * cache, so authenticated requests do not each cost an RPC simulation.
+ * RPC failures are never cached and resolve to `false` (fail closed).
+ */
+export class OnChainAdminCache {
+  private readonly entries = new Map<string, { isAdmin: boolean; expiresAt: number }>();
+
+  constructor(
+    private readonly chain: ChainReader,
+    private readonly ttlMs: number,
+  ) {}
+
+  async isAdmin(address: string): Promise<boolean> {
+    if (!this.chain.configured) return false;
+    const now = Date.now();
+    const cached = this.entries.get(address);
+    if (cached && cached.expiresAt > now) return cached.isAdmin;
+    try {
+      const isAdmin = (await this.chain.getRole(address)) === 'Admin';
+      if (this.ttlMs > 0) this.entries.set(address, { isAdmin, expiresAt: now + this.ttlMs });
+      if (this.entries.size > 10_000) this.entries.clear();
+      return isAdmin;
+    } catch (err) {
+      if (err instanceof ChainUnavailableError) return false;
+      throw err;
+    }
+  }
+
+  invalidate(address?: string) {
+    if (address) this.entries.delete(address);
+    else this.entries.clear();
   }
 }
 

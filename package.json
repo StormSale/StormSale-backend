@@ -26,6 +26,7 @@
   "description": "High-performance backend service for the StormSale decentralized affiliate protocol on Stellar",
   "dependencies": {
     "@prisma/client": "^6.19.3",
+    "@simplewebauthn/server": "14.2.1",
     "@stellar/stellar-sdk": "^17.5.0",
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",

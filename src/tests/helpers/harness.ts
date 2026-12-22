@@ -4,8 +4,15 @@ import { createApp } from '../../app';
 import { loadConfig } from '../../config/env';
 import type { AppContext } from '../../core/context';
 import { createPrismaClient } from '../../core/db';
-import { ChainUnavailableError, type ChainReader, type OnChainCampaign, type OnChainRole } from '../../stellar/chain';
+import {
+  ChainUnavailableError,
+  OnChainAdminCache,
+  type ChainReader,
+  type OnChainCampaign,
+  type OnChainRole,
+} from '../../stellar/chain';
 import { sep53Digest } from '../../stellar/signature';
+import { SoftAuthenticator } from './soft-authenticator';
 
 /** In-memory stand-in for the Soroban contract (the database stays real). */
 export class FakeChain implements ChainReader {
@@ -13,6 +20,7 @@ export class FakeChain implements ChainReader {
   available = true;
   campaigns = new Map<number, OnChainCampaign>();
   roles = new Map<string, OnChainRole>();
+  paused = false;
 
   addCampaign(id: number, advertiser: string, overrides: Partial<OnChainCampaign> = {}) {
     this.campaigns.set(id, {
@@ -34,6 +42,10 @@ export class FakeChain implements ChainReader {
     if (!this.available) throw new ChainUnavailableError('rpc down');
     return this.roles.get(address) ?? 'Affiliate';
   }
+  async isPaused() {
+    if (!this.available) throw new ChainUnavailableError('rpc down');
+    return this.paused;
+  }
 }
 
 export interface Harness {
@@ -42,7 +54,10 @@ export interface Harness {
   chain: FakeChain;
   admin: Keypair;
   request: (method: string, path: string, opts?: { body?: unknown; token?: string; headers?: Record<string, string>; raw?: string }) => Promise<{ status: number; body: any; headers: Headers }>;
-  login: (keypair: Keypair) => Promise<string>;
+  /** Enrolls a passkey for `keypair` (with ownership proof) and returns a session token. */
+  login: (keypair: Keypair, authenticator?: SoftAuthenticator) => Promise<string>;
+  /** Signs in again with an already-enrolled passkey. */
+  passkeyLogin: (authenticator: SoftAuthenticator, credentialId?: string) => Promise<{ status: number; body: any }>;
   close: () => Promise<void>;
 }
 
@@ -60,7 +75,8 @@ export async function startHarness(databaseUrl: string): Promise<Harness> {
   });
   const chain = new FakeChain();
   const db = createPrismaClient(databaseUrl);
-  const ctx: AppContext = { config, db, chain, fetch: globalThis.fetch };
+  // TTL 0: never cache on-chain role lookups, so tests can change roles freely.
+  const ctx: AppContext = { config, db, chain, adminRoles: new OnChainAdminCache(chain, 0), fetch: globalThis.fetch };
   const server = http.createServer(createApp(ctx));
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as { port: number };
@@ -86,14 +102,23 @@ export async function startHarness(databaseUrl: string): Promise<Harness> {
     return { status: res.status, body, headers: res.headers };
   };
 
-  const login = async (keypair: Keypair) => {
-    const challenge = await request('POST', '/api/auth/challenge', { body: { address: keypair.publicKey() } });
-    const signature = Buffer.from(keypair.sign(sep53Digest(challenge.body.message))).toString('base64');
-    const verified = await request('POST', '/api/auth/verify', {
-      body: { address: keypair.publicKey(), nonce: challenge.body.nonce, signature },
+  const login = async (keypair: Keypair, authenticator = new SoftAuthenticator()) => {
+    const address = keypair.publicKey();
+    const started = await request('POST', '/api/auth/passkey/register/options', { body: { address } });
+    if (started.status !== 201) throw new Error(`register/options failed: ${JSON.stringify(started.body)}`);
+    const response = authenticator.create(started.body.options);
+    const ownershipSignature = Buffer.from(keypair.sign(sep53Digest(started.body.ownershipMessage))).toString('base64');
+    const verified = await request('POST', '/api/auth/passkey/register/verify', {
+      body: { address, response, ownershipSignature },
     });
-    if (verified.status !== 200) throw new Error(`login failed: ${JSON.stringify(verified.body)}`);
+    if (verified.status !== 201) throw new Error(`login failed: ${JSON.stringify(verified.body)}`);
     return verified.body.token as string;
+  };
+
+  const passkeyLogin: Harness['passkeyLogin'] = async (authenticator, credentialId) => {
+    const started = await request('POST', '/api/auth/passkey/login/options', { body: {} });
+    const response = authenticator.get(started.body.options, credentialId);
+    return request('POST', '/api/auth/passkey/login/verify', { body: { response } });
   };
 
   return {
@@ -103,6 +128,7 @@ export async function startHarness(databaseUrl: string): Promise<Harness> {
     admin,
     request,
     login,
+    passkeyLogin,
     async close() {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       await db.$disconnect();

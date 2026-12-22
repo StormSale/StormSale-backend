@@ -6,6 +6,7 @@ import { param } from '../../core/http';
 import { currentAddress, requireAdmin, requireAuth } from '../../core/middleware/auth';
 import { accountAddressSchema } from '../../stellar/address';
 import { CampaignsService } from '../campaigns/campaigns.service';
+import { recordAdminAction } from '../admin/audit-log';
 import { scoreRisk } from './risk-score';
 
 /**
@@ -51,6 +52,13 @@ export function fraudRoutes(ctx: AppContext): Router {
         reason: score.reason,
       },
     });
+    await recordAdminAction(ctx, {
+      actor: currentAddress(req),
+      action: 'FRAUD_EVAL',
+      target: input.affiliateAddress,
+      reason: score.reason,
+      metadata: { riskLevel: score.riskLevel, campaignId: input.campaignId },
+    });
     res.json(record);
   });
 
@@ -80,6 +88,12 @@ export function fraudRoutes(ctx: AppContext): Router {
       data: { isPaused, reason: reason || (isPaused ? 'Manually paused by operator' : 'Manually unpaused') },
     });
     if (result.count === 0) throw notFound('No fraud records exist for this affiliate; evaluate before pausing');
+    await recordAdminAction(ctx, {
+      actor: currentAddress(req),
+      action: isPaused ? 'AFFILIATE_PAUSE' : 'AFFILIATE_UNPAUSE',
+      target: affiliate,
+      reason: reason ?? null,
+    });
     res.json({ affiliateAddress: affiliate, isPaused, recordsUpdated: result.count, updatedAt: new Date() });
   });
 

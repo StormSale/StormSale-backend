@@ -2,7 +2,7 @@ import 'dotenv/config';
 import { createApp } from './app';
 import { loadConfig } from './config/env';
 import { createPrismaClient } from './core/db';
-import { createChainReader } from './stellar/chain';
+import { createChainReader, OnChainAdminCache } from './stellar/chain';
 
 async function main() {
   const config = loadConfig();
@@ -14,12 +14,13 @@ async function main() {
   await db.$connect(); // fail fast on a bad DATABASE_URL
 
   const chain = createChainReader(config.stellar);
-  const app = createApp({ config, db, chain, fetch: globalThis.fetch });
+  const adminRoles = new OnChainAdminCache(chain, config.auth.adminRoleCacheSeconds * 1000);
+  const app = createApp({ config, db, chain, adminRoles, fetch: globalThis.fetch });
 
   const server = app.listen(config.port, () => {
     console.log(
       `StormSale backend listening on :${config.port} (${config.nodeEnv}, ${config.stellar.network}, ` +
-        `contract ${config.stellar.contractId ?? 'not configured'})`,
+        `contract ${config.stellar.contractId ?? 'not configured'}, passkey RP ${config.webauthn.rpId || 'unset'})`,
     );
   });
 

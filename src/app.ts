@@ -3,6 +3,7 @@ import type { AppContext } from './core/context';
 import { authenticate } from './core/middleware/auth';
 import { errorHandler, notFoundHandler } from './core/middleware/error-handler';
 import { corsMiddleware, rateLimits, securityHeaders } from './core/middleware/security';
+import { adminRoutes } from './modules/admin/admin.routes';
 import { authRoutes } from './modules/auth/auth.routes';
 import { campaignRoutes } from './modules/campaigns/campaigns.routes';
 import { fraudRoutes } from './modules/fraud/fraud.routes';
@@ -30,7 +31,7 @@ export function createApp(ctx: AppContext) {
   const api = Router();
   api.get('/health', health);
   api.use(limits.global);
-  api.use(authenticate(ctx.config));
+  api.use(authenticate(ctx));
   api.use('/auth', limits.auth, authRoutes(ctx));
   api.use('/users', userRoutes(ctx));
   api.use('/campaigns', campaignRoutes(ctx));
@@ -39,6 +40,7 @@ export function createApp(ctx: AppContext) {
   api.use('/fraud', fraudRoutes(ctx));
   api.use('/links', shortLinkRoutes(ctx, limits.publicRedirect));
   api.use('/webhooks', webhookRoutes(ctx));
+  api.use('/admin', adminRoutes(ctx));
   app.use('/api', api);
 
   app.use(notFoundHandler);

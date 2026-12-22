@@ -30,17 +30,17 @@ src/
 ├── app.ts                   # createApp(ctx): middleware stack + module routers
 ├── config/env.ts            # Zod-validated configuration (fails fast in production)
 ├── core/
-│   ├── context.ts           # AppContext { config, db, chain, fetch } injected into modules
+│   ├── context.ts           # AppContext { config, db, chain, adminRoles, fetch } injected into modules
 │   ├── db.ts                # Prisma client (real PostgreSQL only, no silent mock)
 │   ├── errors.ts            # HttpError helpers (400/401/403/404/409/502)
 │   ├── http.ts              # Pagination, path-param and URL validation helpers
-│   └── middleware/          # auth (wallet JWT), security (helmet, CORS allow-list, rate limits), error handler
+│   └── middleware/          # auth (passkey session JWT), security (helmet, CORS allow-list, rate limits), error handler
 ├── stellar/
 │   ├── address.ts           # Checksum-validated StrKey schemas (G... / C...)
-│   ├── signature.ts         # SEP-53 signed-message verification
-│   └── chain.ts             # Read-only Soroban reader: get_campaign, get_role
+│   ├── signature.ts         # SEP-53 signed-message verification (passkey enrollment ownership proof)
+│   └── chain.ts             # Read-only Soroban reader (get_campaign, get_role, is_paused) + on-chain admin cache
 ├── modules/                 # One folder per domain: routes (+ service where logic is non-trivial)
-│   ├── auth/  users/  campaigns/  organizations/  referrals/  fraud/  shortlinks/  webhooks/  health/
+│   ├── auth/  admin/  users/  campaigns/  organizations/  referrals/  fraud/  shortlinks/  webhooks/  health/
 ├── types/express.d.ts       # req.auth typing
 └── tests/                   # node:test suites; API tests run on a real embedded PostgreSQL
 prisma/
@@ -50,28 +50,53 @@ prisma/
 
 ---
 
-## 🔐 Authentication (wallet sign-in)
+## 🔐 Authentication (passkeys)
 
-Write endpoints need a session token obtained by signing a one-time challenge with the wallet key ([SEP-53](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0053.md) signed message):
+Users sign in with a **device passkey** (Face ID, Touch ID, Windows Hello, Android). No browser wallet extension and no signature popups. The backend verifies the same WebAuthn ceremony the frontend already performs, so API sign-in costs no extra prompt.
 
-1. `POST /api/auth/challenge` `{ "address": "G..." }` → `{ nonce, message, expiresAt }`
-2. Sign `message` with the wallet (Freighter `signMessage`, or `keypair.sign(sha256("Stellar Signed Message:\n" + message))`).
-3. `POST /api/auth/verify` `{ address, nonce, signature }` → `{ token, expiresAt, isAdmin }`
-4. Send `Authorization: Bearer <token>`.
+A StormSale account is a Stellar keypair the frontend derives from the user's 12-word recovery passphrase. The passkey unlocks it on the device.
 
-Nonces are single-use and expire after 5 minutes. Platform admins are the wallets listed in `ADMIN_ADDRESSES`.
+**Link a passkey** (new account, passphrase recovery, or a new device):
+
+1. `POST /api/auth/passkey/register/options` `{ address, userName? }` → `{ options, ownershipMessage }`
+2. Browser: `navigator.credentials.create({ publicKey: options })` (the biometric prompt), and silently `keypair.sign(sha256("Stellar Signed Message:\n" + ownershipMessage))` with the derived key ([SEP-53](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0053.md)).
+3. `POST /api/auth/passkey/register/verify` `{ address, response, ownershipSignature, label? }` → session
+
+The ownership signature proves the caller controls the Stellar account, so nobody can link their passkey to someone else's account.
+
+**Sign in** (returning user):
+
+1. `POST /api/auth/passkey/login/options` `{ address? }` → `{ options }`
+2. Browser: `navigator.credentials.get({ publicKey: options })`
+3. `POST /api/auth/passkey/login/verify` `{ response }` → session
+
+If the passkey was created before it was linked to the backend, step 3 returns `401` with `code: "PASSKEY_NOT_REGISTERED"`; link it once (above).
+
+A session is `{ token, expiresAt, address, isAdmin, credentialId }`. Send `Authorization: Bearer <token>`. Sessions are bound to the passkey that created them, so revoking a device (`DELETE /api/auth/passkeys/:id`) ends its sessions.
+
+Challenges are single-use and expire after 5 minutes. User verification (biometric/PIN) is required. Origins and RP ID are checked against `WEBAUTHN_ORIGINS` and `WEBAUTHN_RP_ID`. Signature counters are checked to detect cloned authenticators.
+
+**Platform admins** are accounts holding the contract's on-chain `Admin` role (cached `ADMIN_ROLE_CACHE_SECONDS`, failing closed when RPC is down) plus any addresses in `ADMIN_ADDRESSES`.
 
 ---
 
 ## 🌐 REST API
 
-Legend: 🌍 public · 🔑 signed-in wallet · 🛡️ platform admin
+Legend: 🌍 public · 🔑 signed in (passkey session) · 🛡️ platform admin
 
 | Method | Endpoint | Access | Description |
 | :--- | :--- | :---: | :--- |
 | `GET` | `/health`, `/api/health` | 🌍 | Readiness: 200 only when the database answers |
-| `POST` | `/api/auth/challenge` · `/api/auth/verify` | 🌍 | Wallet sign-in |
-| `GET` | `/api/auth/me` | 🔑 | Session wallet, admin flag, on-chain role |
+| `POST` | `/api/auth/passkey/register/options` · `/register/verify` | 🌍 | Link a device passkey to a Stellar account (ownership proof) |
+| `POST` | `/api/auth/passkey/login/options` · `/login/verify` | 🌍 | Passkey sign-in |
+| `GET` | `/api/auth/me` | 🔑 | Session account, admin flag, on-chain role |
+| `GET` / `DELETE` | `/api/auth/passkeys[/:id]` | 🔑 | Your linked devices / revoke one (ends its sessions) |
+| `GET` | `/api/admin/overview` | 🛡️ | Counts, contract status (paused, RPC reachable), passkey RP |
+| `GET` | `/api/admin/users` | 🛡️ | Users with workspace, campaign and passkey counts (`?search=`) |
+| `GET` | `/api/admin/fraud/flags` | 🛡️ | Affiliates whose latest record is paused or HIGH/CRITICAL |
+| `GET` | `/api/admin/webhooks/failures` | 🛡️ | Failed webhook deliveries across the platform |
+| `GET` / `POST` | `/api/admin/audit-log` | 🛡️ | Admin audit log; POST records a contract action with its `txHash` |
+| `POST` | `/api/admin/cache/invalidate` | 🛡️ | Forget cached on-chain Admin lookups |
 | `POST` | `/api/users` | 🌍 | Register a wallet / save its UI workspace preference (`role`, grants no privileges) |
 | `GET` | `/api/users/:walletAddress` | 🌍 | Profile, campaigns, `onChainRole` |
 | `POST` | `/api/campaigns` | 🔑 | Publish metadata for an on-chain campaign `{ campaignId, txHash, name, description?, productUrl?, brand? }`; caller must be its on-chain advertiser |
@@ -99,7 +124,7 @@ Legend: 🌍 public · 🔑 signed-in wallet · 🛡️ platform admin
 
 **Webhook signature:** `X-StormSale-Signature: t=<unix>,v1=<hex HMAC-SHA256(key, "<t>.<raw body>")>`. The key is the `whsec_…` secret, or the `secretHash` string when registered with one. Targets must be public `https` URLs (private, loopback and metadata addresses are refused; redirects are not followed). Transient failures (5xx, 429, network) are retried 3 times; a `410 Gone` response pauses the endpoint.
 
-Errors are JSON: `{ "error": "...", "issues"?: [...] }`. Internal errors never leak details.
+Errors are JSON: `{ "error": "...", "code"?: "...", "issues"?: [...] }`. Internal errors never leak details.
 
 ---
 

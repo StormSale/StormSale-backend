@@ -6,6 +6,7 @@ import { Keypair } from '@stellar/stellar-sdk';
 import { sep53Digest } from '../stellar/signature';
 import { startTestDatabase } from './helpers/database';
 import { randomTxHash, startHarness, type Harness } from './helpers/harness';
+import { SoftAuthenticator } from './helpers/soft-authenticator';
 
 let database: Awaited<ReturnType<typeof startTestDatabase>>;
 let h: Harness;
@@ -55,8 +56,8 @@ describe('platform', () => {
   });
 });
 
-describe('auth', () => {
-  it('issues a session for a valid SEP-53 signature and exposes /me', async () => {
+describe('auth (passkeys)', () => {
+  it('enrolls a passkey with an ownership proof and exposes /me', async () => {
     const wallet = await newWallet();
     h.chain.roles.set(wallet.address, 'Advertiser');
     const me = await h.request('GET', '/api/auth/me', { token: wallet.token });
@@ -66,20 +67,96 @@ describe('auth', () => {
     assert.equal(me.body.isAdmin, false);
   });
 
-  it('rejects a signature from another key and a reused nonce', async () => {
+  it('signs a returning user in with the same passkey and no address', async () => {
     const kp = Keypair.random();
-    const challenge = await h.request('POST', '/api/auth/challenge', { body: { address: kp.publicKey() } });
-    const forged = Buffer.from(Keypair.random().sign(sep53Digest(challenge.body.message))).toString('base64');
-    const bad = await h.request('POST', '/api/auth/verify', {
-      body: { address: kp.publicKey(), nonce: challenge.body.nonce, signature: forged },
-    });
-    assert.equal(bad.status, 401);
+    const device = new SoftAuthenticator();
+    await h.login(kp, device);
+    const res = await h.passkeyLogin(device);
+    assert.equal(res.status, 200);
+    assert.equal(res.body.address, kp.publicKey());
+    const me = await h.request('GET', '/api/auth/me', { token: res.body.token });
+    assert.equal(me.body.address, kp.publicKey());
+  });
 
-    const good = Buffer.from(kp.sign(sep53Digest(challenge.body.message))).toString('base64');
-    const first = await h.request('POST', '/api/auth/verify', { body: { address: kp.publicKey(), nonce: challenge.body.nonce, signature: good } });
+  it('refuses to enroll a passkey for an account the caller cannot sign for', async () => {
+    const victim = Keypair.random().publicKey();
+    const started = await h.request('POST', '/api/auth/passkey/register/options', { body: { address: victim } });
+    const response = new SoftAuthenticator().create(started.body.options);
+    const forged = Buffer.from(Keypair.random().sign(sep53Digest(started.body.ownershipMessage))).toString('base64');
+    const res = await h.request('POST', '/api/auth/passkey/register/verify', {
+      body: { address: victim, response, ownershipSignature: forged },
+    });
+    assert.equal(res.status, 401);
+    assert.equal(await h.ctx.db.passkeyCredential.count({ where: { address: victim } }), 0);
+  });
+
+  it('rejects a challenge issued for a different account', async () => {
+    const owner = Keypair.random();
+    const other = Keypair.random();
+    const started = await h.request('POST', '/api/auth/passkey/register/options', { body: { address: other.publicKey() } });
+    const response = new SoftAuthenticator().create(started.body.options);
+    const sig = Buffer.from(owner.sign(sep53Digest(started.body.ownershipMessage))).toString('base64');
+    const res = await h.request('POST', '/api/auth/passkey/register/verify', {
+      body: { address: owner.publicKey(), response, ownershipSignature: sig },
+    });
+    assert.equal(res.status, 401);
+  });
+
+  it('rejects ceremonies from another origin and without user verification', async () => {
+    const kp = Keypair.random();
+    await assert.rejects(h.login(kp, new SoftAuthenticator('https://evil.example', 'localhost')));
+    await assert.rejects(h.login(kp, new SoftAuthenticator('http://localhost:5173', 'evil.example')));
+    await assert.rejects(h.login(kp, new SoftAuthenticator('http://localhost:5173', 'localhost', false)));
+  });
+
+  it('makes login challenges single-use', async () => {
+    const device = new SoftAuthenticator();
+    await h.login(Keypair.random(), device);
+    const started = await h.request('POST', '/api/auth/passkey/login/options', { body: {} });
+    const response = device.get(started.body.options);
+    const first = await h.request('POST', '/api/auth/passkey/login/verify', { body: { response } });
     assert.equal(first.status, 200);
-    const replay = await h.request('POST', '/api/auth/verify', { body: { address: kp.publicKey(), nonce: challenge.body.nonce, signature: good } });
+    const replay = await h.request('POST', '/api/auth/passkey/login/verify', { body: { response } });
     assert.equal(replay.status, 401);
+  });
+
+  it('rejects a forged assertion signature', async () => {
+    const device = new SoftAuthenticator();
+    await h.login(Keypair.random(), device);
+    const started = await h.request('POST', '/api/auth/passkey/login/options', { body: {} });
+    const response = device.get(started.body.options);
+    response.response.signature = Buffer.from(crypto.randomBytes(70)).toString('base64url');
+    const res = await h.request('POST', '/api/auth/passkey/login/verify', { body: { response } });
+    assert.equal(res.status, 401);
+  });
+
+  it('tells the client when a passkey is not linked yet', async () => {
+    const stranger = new SoftAuthenticator();
+    stranger.create({ challenge: 'AAAAAAAAAAAAAAAAAAAAAA', user: { id: 'dXNlcg' } }); // local-only passkey
+    const res = await h.passkeyLogin(stranger);
+    assert.equal(res.status, 401);
+    assert.equal(res.body.code, 'PASSKEY_NOT_REGISTERED');
+  });
+
+  it('lists devices and revoking one ends its sessions', async () => {
+    const kp = Keypair.random();
+    const laptop = new SoftAuthenticator();
+    const phone = new SoftAuthenticator();
+    const laptopToken = await h.login(kp, laptop);
+    const phoneToken = await h.login(kp, phone);
+
+    const list = await h.request('GET', '/api/auth/passkeys', { token: laptopToken });
+    assert.equal(list.status, 200);
+    assert.equal(list.body.length, 2);
+    const phoneEntry = list.body.find((p: { current: boolean }) => !p.current);
+
+    const other = await newWallet();
+    assert.equal((await h.request('DELETE', `/api/auth/passkeys/${phoneEntry.id}`, { token: other.token })).status, 404);
+    assert.equal((await h.request('DELETE', `/api/auth/passkeys/${phoneEntry.id}`, { token: laptopToken })).status, 204);
+
+    assert.equal((await h.request('GET', '/api/auth/me', { token: phoneToken })).status, 401);
+    assert.equal((await h.request('GET', '/api/auth/me', { token: laptopToken })).status, 200);
+    assert.equal((await h.passkeyLogin(phone)).body.code, 'PASSKEY_NOT_REGISTERED');
   });
 
   it('rejects missing, malformed and forged tokens', async () => {
@@ -88,10 +165,82 @@ describe('auth', () => {
     assert.equal((await h.request('GET', '/api/auth/me', { token: 'eyJhbGciOiJIUzI1NiJ9.e30.x' })).status, 401);
   });
 
-  it('flags configured admins', async () => {
+  it('wallet-signature sign-in is gone', async () => {
+    assert.equal((await h.request('POST', '/api/auth/challenge', { body: {} })).status, 404);
+    assert.equal((await h.request('POST', '/api/auth/verify', { body: {} })).status, 404);
+  });
+
+  it('treats ADMIN_ADDRESSES and the on-chain Admin role as platform admins', async () => {
     const token = await h.login(h.admin);
-    const me = await h.request('GET', '/api/auth/me', { token });
-    assert.equal(me.body.isAdmin, true);
+    assert.equal((await h.request('GET', '/api/auth/me', { token })).body.isAdmin, true);
+
+    const chainAdmin = await newWallet();
+    assert.equal((await h.request('GET', '/api/auth/me', { token: chainAdmin.token })).body.isAdmin, false);
+    h.chain.roles.set(chainAdmin.address, 'Admin');
+    assert.equal((await h.request('GET', '/api/auth/me', { token: chainAdmin.token })).body.isAdmin, true);
+
+    h.chain.available = false; // RPC down: fail closed for on-chain admins, env admins unaffected
+    try {
+      assert.equal((await h.request('GET', '/api/auth/me', { token: chainAdmin.token })).body.isAdmin, false);
+      assert.equal((await h.request('GET', '/api/auth/me', { token })).body.isAdmin, true);
+    } finally {
+      h.chain.available = true;
+      h.chain.roles.delete(chainAdmin.address);
+    }
+  });
+});
+
+describe('admin api', () => {
+  it('is admin-only', async () => {
+    const user = await newWallet();
+    assert.equal((await h.request('GET', '/api/admin/overview')).status, 401);
+    assert.equal((await h.request('GET', '/api/admin/overview', { token: user.token })).status, 403);
+  });
+
+  it('returns an overview with chain status and counts', async () => {
+    const token = await h.login(h.admin);
+    h.chain.paused = true;
+    const res = await h.request('GET', '/api/admin/overview', { token });
+    h.chain.paused = false;
+    assert.equal(res.status, 200);
+    assert.equal(res.body.chain.paused, true);
+    assert.equal(res.body.chain.rpcReachable, true);
+    assert.ok(res.body.counts.users >= 1);
+    assert.ok(res.body.counts.activePasskeys >= 1);
+    assert.equal(res.body.auth.passkeyRpId, 'localhost');
+  });
+
+  it('lists users with passkey counts and supports search', async () => {
+    const token = await h.login(h.admin);
+    const user = await newWallet();
+    const res = await h.request('GET', `/api/admin/users?search=${user.address.slice(0, 20).toLowerCase()}`, { token });
+    assert.equal(res.status, 200);
+    const row = res.body.items.find((u: { walletAddress: string }) => u.walletAddress === user.address);
+    assert.ok(row);
+    assert.equal(row.passkeys, 1);
+  });
+
+  it('records contract actions with a tx hash and server actions automatically', async () => {
+    const token = await h.login(h.admin);
+    const bad = await h.request('POST', '/api/admin/audit-log', { token, body: { action: 'CONTRACT_PAUSE', txHash: 'nope' } });
+    assert.equal(bad.status, 400);
+    const notContract = await h.request('POST', '/api/admin/audit-log', {
+      token,
+      body: { action: 'AFFILIATE_PAUSE', txHash: randomTxHash() },
+    });
+    assert.equal(notContract.status, 400);
+
+    const txHash = randomTxHash();
+    const ok = await h.request('POST', '/api/admin/audit-log', {
+      token,
+      body: { action: 'CONTRACT_PAUSE', txHash, reason: 'incident drill' },
+    });
+    assert.equal(ok.status, 201);
+    assert.equal(ok.body.actor, h.admin.publicKey());
+
+    const log = await h.request('GET', '/api/admin/audit-log?action=CONTRACT_PAUSE', { token });
+    assert.equal(log.status, 200);
+    assert.ok(log.body.items.some((e: { txHash: string }) => e.txHash === txHash));
   });
 });
 
@@ -315,12 +464,17 @@ describe('fraud', () => {
     assert.equal(scored.body.riskLevel, 'CRITICAL');
     assert.equal(scored.body.isPaused, true);
 
+    const flags = await h.request('GET', '/api/admin/fraud/flags', { token: adminToken });
+    assert.ok(flags.body.items.some((f: { affiliateAddress: string; isPaused: boolean }) => f.affiliateAddress === affiliate.address && f.isPaused));
+
     assert.equal((await h.request('GET', `/api/fraud/affiliate/${affiliate.address}`, { token: affiliate.token })).status, 200);
     assert.equal((await h.request('GET', `/api/fraud/affiliate/${affiliate.address}`, { token: other.token })).status, 403);
 
     assert.equal((await h.request('POST', `/api/fraud/affiliate/${affiliate.address}/pause`, { token: affiliate.token, body: { isPaused: false } })).status, 403);
     const unpause = await h.request('POST', `/api/fraud/affiliate/${affiliate.address}/pause`, { token: adminToken, body: { isPaused: false } });
     assert.equal(unpause.status, 200);
+    const audit = await h.request('GET', '/api/admin/audit-log?action=AFFILIATE_UNPAUSE', { token: adminToken });
+    assert.ok(audit.body.items.some((e: { target: string }) => e.target === affiliate.address));
     const noRecords = await h.request('POST', `/api/fraud/affiliate/${other.address}/pause`, { token: adminToken, body: { isPaused: true } });
     assert.equal(noRecords.status, 404);
   });
