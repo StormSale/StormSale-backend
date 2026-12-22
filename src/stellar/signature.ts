@@ -2,10 +2,9 @@ import crypto from 'crypto';
 import { Keypair } from '@stellar/stellar-sdk';
 
 /**
- * SEP-53 message signing: the wallet signs SHA-256("Stellar Signed Message:\n" + message)
- * with its ed25519 key. Freighter's `signMessage` and other SEP-53 wallets produce this,
- * and any keypair-based signer (e.g. the passkey vault) can reproduce it with
- * `keypair.sign(sep53Digest(message))`.
+ * SEP-53 message signing: the account signs SHA-256("Stellar Signed Message:\n" + message)
+ * with its ed25519 key. The StormSale frontend does this with the on-device account key
+ * (unlocked by passkey or the 12-word passphrase): `keypair.sign(sep53Digest(message))`.
  */
 const SEP53_PREFIX = 'Stellar Signed Message:\n';
 
