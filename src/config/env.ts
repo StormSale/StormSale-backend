@@ -276,7 +276,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
         environment: raw.POLAR_ENVIRONMENT,
         successUrl:
           raw.POLAR_SUCCESS_URL ??
-          `${(corsOrigins[0] ?? 'http://localhost:5173').replace(/\/$/, '')}/funds?checkout_id={CHECKOUT_ID}`,
+          `${(corsOrigins[0] ?? 'http://localhost:5173').replace(/\/$/, '')}/?view=funds&checkout_id={CHECKOUT_ID}`,
       },
       treasurySecret: raw.TREASURY_SECRET ?? '',
       feeBps: raw.PAYMENTS_FEE_BPS,
