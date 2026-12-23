@@ -24,6 +24,16 @@ services:
       STELLAR_NETWORK: ${STELLAR_NETWORK:-TESTNET}
       SOROBAN_RPC_URL: ${SOROBAN_RPC_URL:-https://soroban-testnet.stellar.org}
       STORMSALE_CONTRACT_ID: ${STORMSALE_CONTRACT_ID:?set STORMSALE_CONTRACT_ID}
+      STELLAR_HORIZON_URL: ${STELLAR_HORIZON_URL:-}
+      # Card top-ups: set all four or none (see .env.example).
+      POLAR_ACCESS_TOKEN: ${POLAR_ACCESS_TOKEN:-}
+      POLAR_WEBHOOK_SECRET: ${POLAR_WEBHOOK_SECRET:-}
+      POLAR_PRODUCT_ID: ${POLAR_PRODUCT_ID:-}
+      TREASURY_SECRET: ${TREASURY_SECRET:-}
+      POLAR_ENVIRONMENT: ${POLAR_ENVIRONMENT:-sandbox}
+      POLAR_SUCCESS_URL: ${POLAR_SUCCESS_URL:-}
+      PAYMENTS_FEE_BPS: ${PAYMENTS_FEE_BPS:-150}
+      PUBLIC_API_URL: ${PUBLIC_API_URL:-}
     depends_on:
       db:
         condition: service_healthy

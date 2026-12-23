@@ -9,6 +9,8 @@ import { campaignRoutes } from './modules/campaigns/campaigns.routes';
 import { fraudRoutes } from './modules/fraud/fraud.routes';
 import { healthHandler } from './modules/health/health.routes';
 import { organizationRoutes } from './modules/organizations/organizations.routes';
+import { paymentRoutes, polarWebhookHandler } from './modules/payments/payments.routes';
+import { rampRoutes } from './modules/ramps/ramps.routes';
 import { referralRoutes } from './modules/referrals/referrals.routes';
 import { shortLinkRoutes } from './modules/shortlinks/shortlinks.routes';
 import { userRoutes } from './modules/users/users.routes';
@@ -23,6 +25,13 @@ export function createApp(ctx: AppContext) {
 
   app.use(securityHeaders());
   app.use(corsMiddleware(ctx.config));
+  // Signed provider webhooks need the exact bytes, so they bypass the JSON parser.
+  app.post(
+    '/api/payments/webhooks/polar',
+    limits.global,
+    express.raw({ type: () => true, limit: '1mb' }),
+    polarWebhookHandler(ctx),
+  );
   app.use(express.json({ limit: '100kb' }));
 
   const health = healthHandler(ctx);
@@ -40,6 +49,8 @@ export function createApp(ctx: AppContext) {
   api.use('/fraud', fraudRoutes(ctx));
   api.use('/links', shortLinkRoutes(ctx, limits.publicRedirect));
   api.use('/webhooks', webhookRoutes(ctx));
+  api.use('/payments', paymentRoutes(ctx));
+  api.use('/ramps', rampRoutes(ctx));
   api.use('/admin', adminRoutes(ctx));
   app.use('/api', api);
 

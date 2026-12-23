@@ -97,6 +97,16 @@ Legend: 🌍 public · 🔑 signed in (passkey session) · 🛡️ platform admi
 | `GET` | `/api/admin/webhooks/failures` | 🛡️ | Failed webhook deliveries across the platform |
 | `GET` / `POST` | `/api/admin/audit-log` | 🛡️ | Admin audit log; POST records a contract action with its `txHash` |
 | `POST` | `/api/admin/cache/invalidate` | 🛡️ | Forget cached on-chain Admin lookups |
+| `GET` | `/api/admin/payments` · `/api/admin/ramps` | 🛡️ | Card top-ups and anchor ramps (`?status=&address=`) |
+| `POST` | `/api/admin/payments/:id/retry` | 🛡️ | Re-run delivery `{ reason }` (memo check prevents double payment; audited) |
+| `GET` | `/api/payments/config` | 🌍 | Card top-up availability, limits, fee, assets |
+| `POST` | `/api/payments/quote` | 🌍 | `{ usd, asset: USDC\|XLM }` → amount delivered after fee (XLM priced off the live DEX) |
+| `POST` | `/api/payments/topups` | 🔑 | Start a card top-up → Polar `checkoutUrl` |
+| `GET` | `/api/payments/topups[/:id]` | 🔑 owner | Your top-ups and their delivery status |
+| `POST` | `/api/payments/topups/:id/retry` | 🔑 owner | Deliver again after adding the USDC trustline |
+| `POST` | `/api/payments/webhooks/polar` | 🌍 signed | Polar webhook (Standard Webhooks signature, verified with `@polar-sh/sdk`) |
+| `POST` / `GET` / `PATCH` | `/api/ramps[/:id]` | 🔑 owner | SEP-24 deposit/withdrawal history; POST returns the anchor `callbackUrl` |
+| `POST` | `/api/ramps/callback/:token` | 🌍 token | Anchor status callback (SEP-24 `on_change_callback`) |
 | `POST` | `/api/users` | 🌍 | Register a wallet / save its UI workspace preference (`role`, grants no privileges) |
 | `GET` | `/api/users/:walletAddress` | 🌍 | Profile, campaigns, `onChainRole` |
 | `POST` | `/api/campaigns` | 🔑 | Publish metadata for an on-chain campaign `{ campaignId, txHash, name, description?, productUrl?, brand? }`; caller must be its on-chain advertiser |
@@ -123,6 +133,10 @@ Legend: 🌍 public · 🔑 signed in (passkey session) · 🛡️ platform admi
 | `GET` | `/api/webhooks/:id/deliveries` | 🔑 owner / org ADMIN | Last 20 deliveries |
 
 **Webhook signature:** `X-StormSale-Signature: t=<unix>,v1=<hex HMAC-SHA256(key, "<t>.<raw body>")>`. The key is the `whsec_…` secret, or the `secretHash` string when registered with one. Targets must be public `https` URLs (private, loopback and metadata addresses are refused; redirects are not followed). Transient failures (5xx, 429, network) are retried 3 times; a `410 Gone` response pauses the endpoint.
+
+**Card top-ups (Polar.sh):** the user pays by card in a Polar checkout. On the signed `order.paid` webhook the order moves `PENDING → PAID → FULFILLING → FULFILLED`, and the treasury account sends the quoted USDC/XLM (fee already taken) to the user's own Stellar account with the order id as memo. Accounts that cannot hold USDC wait in `AWAITING_TRUSTLINE` until the user adds it and retries; brand-new accounts receiving XLM are created. Before any delivery the treasury checks its recent transactions for that memo, so webhook redeliveries, retries and crash recovery (a 60-second sweeper) never pay twice. Refunds after delivery are flagged in the admin audit log. Funding a campaign escrow from the delivered balance stays a normal passkey-signed contract call.
+
+**On/off-ramps (SEP-24):** the browser authenticates with the anchor (SEP-10, signed by the device key), gets SEP-38 quotes and opens the anchor's interactive flow. The API stores each ramp and accepts anchor callbacks on a per-ramp 256-bit token URL; once the anchor has reported, client-reported statuses no longer override it.
 
 Errors are JSON: `{ "error": "...", "code"?: "...", "issues"?: [...] }`. Internal errors never leak details.
 

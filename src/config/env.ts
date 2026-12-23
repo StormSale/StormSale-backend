@@ -47,7 +47,29 @@ const rawSchema = z.object({
   WEBAUTHN_RP_NAME: z.string().trim().default('StormSale Protocol'),
   WEBAUTHN_ORIGINS: z.string().optional(),
   ADMIN_ROLE_CACHE_SECONDS: z.coerce.number().int().nonnegative().default(60),
+  STELLAR_HORIZON_URL: z.string().url().optional(),
+  // Card top-ups (Polar.sh). Enabled only when all four are set.
+  POLAR_ACCESS_TOKEN: z.string().trim().optional(),
+  POLAR_WEBHOOK_SECRET: z.string().trim().optional(),
+  POLAR_PRODUCT_ID: z.string().trim().optional(),
+  POLAR_ENVIRONMENT: z.enum(['sandbox', 'production']).default('sandbox'),
+  POLAR_SUCCESS_URL: z.string().url().optional(),
+  /** Secret seed (S...) of the account that delivers purchased USDC/XLM. */
+  TREASURY_SECRET: z.string().trim().optional(),
+  PAYMENTS_FEE_BPS: z.coerce.number().int().min(0).max(2000).default(150),
+  PAYMENTS_MIN_USD: z.coerce.number().positive().default(5),
+  PAYMENTS_MAX_USD: z.coerce.number().positive().default(1000),
+  /** Public base URL of this API, used as the SEP-24 on_change_callback host. */
+  PUBLIC_API_URL: z.string().url().optional(),
 });
+
+/** Circle USDC issuers (match the frontend's ISSUERS table). */
+export const USDC_ISSUERS = {
+  TESTNET: 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5',
+  PUBLIC: 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN',
+} as const;
+
+export type PaymentAsset = 'USDC' | 'XLM';
 
 export interface AppConfig {
   nodeEnv: 'development' | 'test' | 'production';
@@ -78,6 +100,27 @@ export interface AppConfig {
     origins: string[];
   };
   ipHashSalt: string;
+  horizonUrl: string;
+  usdcIssuer: string;
+  payments: {
+    /** True when Polar card top-ups are fully configured. */
+    enabled: boolean;
+    polar: {
+      accessToken: string;
+      webhookSecret: string;
+      productId: string;
+      environment: 'sandbox' | 'production';
+      /** Polar replaces {CHECKOUT_ID} with the checkout id. */
+      successUrl: string;
+    };
+    treasurySecret: string;
+    feeBps: number;
+    minUsd: number;
+    maxUsd: number;
+    assets: PaymentAsset[];
+  };
+  /** Base URL anchors call back on (SEP-24 on_change_callback); null disables callbacks. */
+  publicApiUrl: string | null;
   webhooks: {
     allowPrivateTargets: boolean;
     retryBaseMs: number;
@@ -170,6 +213,26 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     problems.push('SOROBAN_RPC_URL is required for the PUBLIC network');
   }
 
+  const polarValues = [raw.POLAR_ACCESS_TOKEN, raw.POLAR_WEBHOOK_SECRET, raw.POLAR_PRODUCT_ID, raw.TREASURY_SECRET];
+  const polarSet = polarValues.filter(Boolean).length;
+  if (polarSet > 0 && polarSet < polarValues.length) {
+    problems.push(
+      'Card top-ups need all of POLAR_ACCESS_TOKEN, POLAR_WEBHOOK_SECRET, POLAR_PRODUCT_ID and TREASURY_SECRET (or none)',
+    );
+  }
+  if (raw.TREASURY_SECRET && !StrKey.isValidEd25519SecretSeed(raw.TREASURY_SECRET)) {
+    problems.push('TREASURY_SECRET must be a valid Stellar secret seed (S...)');
+  }
+  if (isProduction && polarSet > 0 && raw.POLAR_ENVIRONMENT !== 'production' && raw.STELLAR_NETWORK === 'PUBLIC') {
+    problems.push('POLAR_ENVIRONMENT must be production when STELLAR_NETWORK is PUBLIC');
+  }
+  if (raw.PAYMENTS_MIN_USD > raw.PAYMENTS_MAX_USD) {
+    problems.push('PAYMENTS_MIN_USD must not exceed PAYMENTS_MAX_USD');
+  }
+  if (isProduction && raw.PUBLIC_API_URL && !raw.PUBLIC_API_URL.startsWith('https://')) {
+    problems.push('PUBLIC_API_URL must use https in production');
+  }
+
   if (problems.length > 0) {
     throw new Error(`Invalid configuration:\n - ${problems.join('\n - ')}`);
   }
@@ -200,6 +263,28 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     },
     webauthn: { rpId, rpName: raw.WEBAUTHN_RP_NAME, origins },
     ipHashSalt,
+    horizonUrl:
+      raw.STELLAR_HORIZON_URL ??
+      (raw.STELLAR_NETWORK === 'PUBLIC' ? 'https://horizon.stellar.org' : 'https://horizon-testnet.stellar.org'),
+    usdcIssuer: USDC_ISSUERS[raw.STELLAR_NETWORK],
+    payments: {
+      enabled: polarSet === polarValues.length,
+      polar: {
+        accessToken: raw.POLAR_ACCESS_TOKEN ?? '',
+        webhookSecret: raw.POLAR_WEBHOOK_SECRET ?? '',
+        productId: raw.POLAR_PRODUCT_ID ?? '',
+        environment: raw.POLAR_ENVIRONMENT,
+        successUrl:
+          raw.POLAR_SUCCESS_URL ??
+          `${(corsOrigins[0] ?? 'http://localhost:5173').replace(/\/$/, '')}/funds?checkout_id={CHECKOUT_ID}`,
+      },
+      treasurySecret: raw.TREASURY_SECRET ?? '',
+      feeBps: raw.PAYMENTS_FEE_BPS,
+      minUsd: raw.PAYMENTS_MIN_USD,
+      maxUsd: raw.PAYMENTS_MAX_USD,
+      assets: ['USDC', 'XLM'],
+    },
+    publicApiUrl: raw.PUBLIC_API_URL ? raw.PUBLIC_API_URL.replace(/\/$/, '') : null,
     webhooks: {
       allowPrivateTargets: raw.WEBHOOK_ALLOW_PRIVATE_TARGETS,
       retryBaseMs: raw.WEBHOOK_RETRY_BASE_MS,

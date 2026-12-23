@@ -2,7 +2,10 @@ import { Router } from 'express';
 import { z } from 'zod';
 import type { AppContext } from '../../core/context';
 import { currentAddress, requireAdmin } from '../../core/middleware/auth';
-import { paginate, paginationSchema } from '../../core/http';
+import { paginate, paginationSchema, param } from '../../core/http';
+import { conflict, notFound } from '../../core/errors';
+import { PaymentsService, publicOrder } from '../payments/payments.service';
+import { publicRamp } from '../ramps/ramps.routes';
 import { accountAddressSchema } from '../../stellar/address';
 import { ChainUnavailableError } from '../../stellar/chain';
 import { CONTRACT_ACTIONS, SERVER_ACTIONS, recordAdminAction } from './audit-log';
@@ -29,6 +32,18 @@ const auditEntrySchema = z.object({
   target: z.string().trim().max(120).optional(),
   reason: z.string().trim().max(500).optional(),
 });
+const paymentsQuery = paginationSchema.extend({
+  status: z
+    .enum(['PENDING', 'PAID', 'FULFILLING', 'AWAITING_TRUSTLINE', 'FULFILLED', 'FAILED', 'EXPIRED', 'REFUNDED'])
+    .optional(),
+  address: accountAddressSchema.optional(),
+});
+const rampsQuery = paginationSchema.extend({
+  kind: z.enum(['DEPOSIT', 'WITHDRAWAL']).optional(),
+  status: z.string().trim().max(40).optional(),
+  address: accountAddressSchema.optional(),
+});
+const retrySchema = z.object({ reason: z.string().trim().min(3).max(500) });
 const cacheSchema = z.object({ address: accountAddressSchema.optional() }).default({});
 
 export function adminRoutes(ctx: AppContext): Router {
@@ -40,7 +55,7 @@ export function adminRoutes(ctx: AppContext): Router {
     const since24h = new Date(Date.now() - DAY_MS);
     const since7d = new Date(Date.now() - 7 * DAY_MS);
 
-    const [users, newUsers7d, campaigns, organizations, activeWebhooks, failedDeliveries24h, passkeys, flagged] =
+    const [users, newUsers7d, campaigns, organizations, activeWebhooks, failedDeliveries24h, passkeys, flagged, paymentGroups, rampsOpen] =
       await Promise.all([
         db.user.count(),
         db.user.count({ where: { createdAt: { gte: since7d } } }),
@@ -52,7 +67,12 @@ export function adminRoutes(ctx: AppContext): Router {
         }),
         db.passkeyCredential.count({ where: { revokedAt: null } }),
         latestFlags(ctx),
+        db.paymentOrder.groupBy({ by: ['status'], _count: { _all: true } }),
+        db.rampTransaction.count({
+          where: { status: { notIn: ['completed', 'refunded', 'expired', 'no_market', 'too_small', 'too_large', 'error'] } },
+        }),
       ]);
+    const paymentsByStatus = Object.fromEntries(paymentGroups.map((g) => [g.status, g._count._all]));
 
     let paused: boolean | null = null;
     let rpcReachable: boolean | null = null;
@@ -77,6 +97,13 @@ export function adminRoutes(ctx: AppContext): Router {
         activePasskeys: passkeys,
         flaggedAffiliates: flagged.length,
         pausedAffiliates: flagged.filter((f) => f.isPaused).length,
+        paymentsNeedingAttention: (paymentsByStatus.FAILED ?? 0) + (paymentsByStatus.AWAITING_TRUSTLINE ?? 0),
+        openRamps: rampsOpen,
+      },
+      payments: {
+        cardEnabled: config.payments.enabled,
+        treasury: ctx.treasury.publicKey,
+        byStatus: paymentsByStatus,
       },
       chain: {
         configured: ctx.chain.configured,
@@ -190,6 +217,55 @@ export function adminRoutes(ctx: AppContext): Router {
       ctx.adminRoles.invalidate();
     }
     res.status(201).json(saved);
+  });
+
+  router.get('/payments', async (req, res) => {
+    const { limit, cursor, status, address } = paymentsQuery.parse(req.query);
+    const rows = await db.paymentOrder.findMany({
+      where: { ...(status ? { status } : {}), ...(address ? { address } : {}) },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: limit + 1,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    });
+    const page = paginate(rows, limit);
+    res.json({
+      items: page.items.map((o) => ({ ...publicOrder(o), providerOrderId: o.providerOrderId, checkoutId: o.checkoutId })),
+      nextCursor: page.nextCursor,
+    });
+  });
+
+  // Re-runs delivery for a failed or stuck order. The treasury first looks for an
+  // earlier delivery with the order's memo, so this cannot double-pay.
+  router.post('/payments/:id/retry', async (req, res) => {
+    const id = param(z.string().regex(/^po_[0-9a-f]{20}$/), req.params.id, 'id');
+    const { reason } = retrySchema.parse(req.body);
+    const order = await db.paymentOrder.findUnique({ where: { id } });
+    if (!order) throw notFound('Top-up not found');
+    if (!['FAILED', 'AWAITING_TRUSTLINE', 'PAID'].includes(order.status)) {
+      throw conflict(`Top-up is ${order.status}; only FAILED, AWAITING_TRUSTLINE or PAID orders can be retried`);
+    }
+    const updated = await new PaymentsService(ctx).fulfill(id, { includeFailed: true });
+    await recordAdminAction(ctx, {
+      actor: currentAddress(req),
+      action: 'PAYMENT_RETRY',
+      target: id,
+      reason,
+      txHash: updated?.txHash ?? null,
+      metadata: { before: order.status, after: updated?.status ?? null },
+    });
+    res.json(publicOrder(updated ?? order));
+  });
+
+  router.get('/ramps', async (req, res) => {
+    const { limit, cursor, kind, status, address } = rampsQuery.parse(req.query);
+    const rows = await db.rampTransaction.findMany({
+      where: { ...(kind ? { kind } : {}), ...(status ? { status } : {}), ...(address ? { address } : {}) },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: limit + 1,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    });
+    const page = paginate(rows, limit);
+    res.json({ items: page.items.map(publicRamp), nextCursor: page.nextCursor });
   });
 
   // Forget cached on-chain Admin lookups (e.g. right after a role change).

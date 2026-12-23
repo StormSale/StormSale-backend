@@ -1,0 +1,7 @@
+{
+  // Used by tsx (dev server and tests): same options without "paths", so
+  // package subpaths such as @polar-sh/sdk/2026-10 resolve through Node's
+  // "exports" instead of the type-only mapping in tsconfig.json.
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "paths": {} }
+}

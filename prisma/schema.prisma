@@ -200,18 +200,18 @@ model AuthChallenge {
 /// A device passkey that may sign in as a Stellar account.
 /// Enrolled only with proof of ownership of that account (see auth module).
 model PasskeyCredential {
-  id           String    @id // WebAuthn credential id (base64url)
-  address      String // Stellar account (G...) this passkey signs in as
-  publicKey    Bytes // COSE public key
-  counter      BigInt    @default(0)
-  transports   String    @default("") // comma-separated
-  deviceType   String    @default("singleDevice")
-  backedUp     Boolean   @default(false)
-  userHandle   String
-  label        String?
-  createdAt    DateTime  @default(now())
-  lastUsedAt   DateTime?
-  revokedAt    DateTime?
+  id         String    @id // WebAuthn credential id (base64url)
+  address    String // Stellar account (G...) this passkey signs in as
+  publicKey  Bytes // COSE public key
+  counter    BigInt    @default(0)
+  transports String    @default("") // comma-separated
+  deviceType String    @default("singleDevice")
+  backedUp   Boolean   @default(false)
+  userHandle String
+  label      String?
+  createdAt  DateTime  @default(now())
+  lastUsedAt DateTime?
+  revokedAt  DateTime?
 
   @@index([address])
 }
@@ -229,4 +229,80 @@ model AdminAuditLog {
 
   @@index([createdAt])
   @@index([actor])
+}
+
+// ---------------------------------------------------------------------------
+// Payments: card top-ups (Polar.sh) and anchor on/off-ramps (SEP-24)
+// ---------------------------------------------------------------------------
+
+enum PaymentOrderStatus {
+  PENDING // checkout created, not paid yet
+  PAID // Polar confirmed payment; delivery not started
+  FULFILLING // delivery transaction being built/submitted (claimed by one worker)
+  AWAITING_TRUSTLINE // paid, but the account cannot hold the asset yet
+  FULFILLED // asset delivered on-chain (txHash set)
+  FAILED // needs admin review (amount mismatch, submission error)
+  EXPIRED // checkout expired unpaid
+  REFUNDED // refunded before delivery
+}
+
+/// A card purchase of USDC/XLM delivered to a StormSale account by the treasury.
+model PaymentOrder {
+  id              String             @id
+  provider        String             @default("polar")
+  address         String
+  campaignId      Int?
+  asset           String
+  usdCents        Int
+  assetAmount     String
+  rate            String
+  feeBps          Int
+  status          PaymentOrderStatus @default(PENDING)
+  checkoutId      String             @unique
+  checkoutUrl     String
+  providerOrderId String?            @unique
+  memo            String
+  txHash          String?
+  failureReason   String?
+  expiresAt       DateTime
+  paidAt          DateTime?
+  fulfilledAt     DateTime?
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  @@index([address, createdAt])
+  @@index([status])
+}
+
+enum RampKind {
+  DEPOSIT
+  WITHDRAWAL
+}
+
+/// A SEP-24 deposit (on-ramp) or withdrawal (off-ramp) with an anchor.
+model RampTransaction {
+  id             String    @id @default(cuid())
+  address        String
+  anchorDomain   String
+  kind           RampKind
+  assetCode      String
+  anchorTxId     String?
+  status         String    @default("incomplete")
+  amountIn       String?
+  amountOut      String?
+  amountFee      String?
+  quoteId        String?
+  stellarTxId    String?
+  externalTxId   String?
+  moreInfoUrl    String?
+  message        String?
+  callbackToken  String    @unique
+  lastCallbackAt DateTime?
+  completedAt    DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([anchorDomain, anchorTxId])
+  @@index([address, createdAt])
+  @@index([status])
 }

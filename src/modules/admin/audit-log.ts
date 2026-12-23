@@ -15,7 +15,13 @@ export const CONTRACT_ACTIONS = [
   'ADMIN_TRANSFER',
   'SALE_AUDIT',
 ] as const;
-export const SERVER_ACTIONS = ['AFFILIATE_PAUSE', 'AFFILIATE_UNPAUSE', 'FRAUD_EVAL'] as const;
+export const SERVER_ACTIONS = [
+  'AFFILIATE_PAUSE',
+  'AFFILIATE_UNPAUSE',
+  'FRAUD_EVAL',
+  'PAYMENT_RETRY',
+  'PAYMENT_REFUNDED_AFTER_DELIVERY',
+] as const;
 export type AdminAction = (typeof CONTRACT_ACTIONS)[number] | (typeof SERVER_ACTIONS)[number];
 
 export async function recordAdminAction(
