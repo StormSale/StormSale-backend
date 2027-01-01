@@ -1,14 +1,22 @@
 {
   "compilerOptions": {
-    "target": "es2016",
+    "target": "es2022",
     "module": "commonjs",
+    "lib": ["es2022"],
     "rootDir": "./src",
     "outDir": "./dist",
     "esModuleInterop": true,
     "forceConsistentCasingInFileNames": true,
     "strict": true,
     "skipLibCheck": true,
-    "types": ["node"]
+    "types": ["node"],
+    // module "commonjs" uses node10 resolution, which ignores package "exports".
+    // Map the versioned Polar entry to its CommonJS typings for tsc. tsx runs with
+    // tsconfig.runtime.json (no paths) so Node resolves the real package via "exports".
+    "paths": {
+      "@polar-sh/sdk/2026-10": ["./node_modules/@polar-sh/sdk/dist/2026-10/index.d.cts"]
+    }
   },
-  "include": ["src/**/*"]
+  "include": ["src/**/*"],
+  "exclude": ["src/**/*.test.ts", "src/tests/**"]
 }

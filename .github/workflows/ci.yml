@@ -2,35 +2,39 @@ name: Backend CI
 
 on:
   push:
-    branches: [ "main" ]
+    branches: ["main", "dev"]
   pull_request:
-    branches: [ "main" ]
+    branches: ["main", "dev"]
 
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
-    - name: Checkout Repository
-      uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-    - name: Setup Node.js
-      uses: actions/setup-node@v4
-      with:
-        node-version: 22
-        cache: 'npm'
-        cache-dependency-path: package-lock.json
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
 
-    - name: Install Dependencies
-      run: npm install
+      - name: Install dependencies
+        run: npm ci
 
-    - name: Run Linter
-      run: npm run lint
+      - name: Generate Prisma client
+        run: npx prisma generate
 
-    - name: Run Integration Tests
-      env:
-        NODE_ENV: test
-      run: npm test
+      - name: Typecheck (app + tests)
+        run: npm run typecheck
 
-    - name: Build Production Assets
-      run: npm run build
+      - name: Lint
+        run: npm run lint
+
+      # Tests start a real embedded PostgreSQL and apply the real migrations.
+      - name: Test
+        run: npm test
+
+      - name: Build
+        run: npm run build
